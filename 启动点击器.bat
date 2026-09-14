@@ -23,7 +23,7 @@ echo   YYS auto clicker (ADB background: minimize MuMu, mouse free)
 echo   STOP: press Ctrl+C in this window
 echo ============================================================
 set "RUN_MIN="
-set /p RUN_MIN=Run for how many minutes? (Enter = unlimited): 
+set /p RUN_MIN=Run for how many minutes? (Enter = 120 min default): 
 set "ARGS="
 if not "%RUN_MIN%"=="" set "ARGS=--minutes %RUN_MIN%"
 

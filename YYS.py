@@ -35,18 +35,25 @@ IMAGE_PATHS = [
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
-CLICK_INTERVAL = (0.0, 0.1)     # 每轮之间的额外等待; adb 截一帧约0.6s, 设0即"出现就点"
+CLICK_INTERVAL = (1.2, 2.8)     # 轮间等待(秒): 真人看完屏幕再操作的自然节奏
+PAUSE_EVERY = (12, 25)          # 每点这么多次后"走神"一次
+PAUSE_DURATION = (6.0, 18.0)    # 走神时长(秒): 倒茶/回消息/看一眼别处
+THINK_CHANCE = 0.04             # 4% 概率看到了也先不点(迟疑), 下一轮再说
 MOVE_DURATION = (0.1, 0.2)      # 鼠标移动时长, 仅前台模式有效
 THREAD_COUNT = 1                # adb 模式建议 1(多线程会互相拖慢截图)
 LOOP_COUNT = -1                 # 总循环次数, -1 = 无限
-MAX_MINUTES = -1                # 最长运行时间(分钟), -1 = 不限时; 到点自动停止
+MAX_MINUTES = 120               # 默认挂 2 小时自动停(防超长在线画像; -1 = 不限时)
 # ===============================================================
 
 
 def humanize_point(m: Match):
-    """在匹配区域内随机取点, 避免每次都点正中心(类真人)"""
+    """高斯分布取点: 真人点击集中在按钮中心附近, 偶尔偏边缘, 且不越界"""
     if m.w > 8 and m.h > 8:
-        return m.x + random.randint(3, m.w - 3), m.y + random.randint(3, m.h - 3)
+        cx, cy = m.x + m.w / 2, m.y + m.h / 2
+        sx, sy = max(m.w / 6.0, 1.0), max(m.h / 6.0, 1.0)
+        x = min(max(random.gauss(cx, sx), m.x + 3), m.x + m.w - 3)
+        y = min(max(random.gauss(cy, sy), m.y + 3), m.y + m.h - 3)
+        return int(x), int(y)
     return m.x + m.w // 2, m.y + m.h // 2
 
 
@@ -54,12 +61,18 @@ class HumanLikeClicker:
     def __init__(self, backend, image_paths: List[str],
                  click_interval=(0.5, 1.2), thread_count: int = 1,
                  loop_count: int = -1, dry_run: bool = False,
-                 max_minutes: float = -1):
+                 max_minutes: float = MAX_MINUTES,
+                 think_chance: float = THINK_CHANCE,
+                 pause_every=PAUSE_EVERY, pause_duration=PAUSE_DURATION):
         self.backend = backend
         self.image_paths = image_paths
         self.click_interval = click_interval
         self.thread_count = thread_count
         self.loop_count = loop_count
+        self.think_chance = think_chance
+        self.pause_every = pause_every
+        self.pause_duration = pause_duration
+        self._next_pause = random.randint(*pause_every)
         self.max_seconds = max_minutes * 60 if max_minutes and max_minutes > 0 else None
         self.start_time = 0.0
         self.dry_run = dry_run
@@ -97,6 +110,9 @@ class HumanLikeClicker:
                 img_name = os.path.basename(img_path)
 
                 match = self.backend.find(img_path)
+                if match and random.random() < self.think_chance:
+                    print(f'线程 {thread_id} 看到 {img_name} 但迟疑了一下, 这轮没点')
+                    match = None
                 if match:
                     x, y = humanize_point(match)
                     if self.dry_run:
@@ -112,6 +128,9 @@ class HumanLikeClicker:
                 with self.lock:
                     self.completed_loops += 1
                     current_loop = self.completed_loops
+                    due_pause = current_loop >= self._next_pause
+                    if due_pause:
+                        self._next_pause = current_loop + random.randint(*self.pause_every)
 
                 if self.loop_count != -1:
                     print(f'进度: {current_loop}/{self.loop_count}')
@@ -119,6 +138,10 @@ class HumanLikeClicker:
                         self.running = False
                         break
 
+                if due_pause:
+                    t = random.uniform(*self.pause_duration)
+                    print(f'线程 {thread_id} 走神 {t:.1f} 秒(像真人一样歇口气)')
+                    time.sleep(t)
                 time.sleep(random.uniform(*self.click_interval))
         except Exception as e:
             print(f'线程 {thread_id} 出错: {e}')
@@ -132,7 +155,10 @@ class HumanLikeClicker:
         mode = '试运行(不点击)' if self.dry_run else type(self.backend).__name__
         print(f'开始类真人点击  后端: {mode}')
         print(f'模板数量: {len(self.image_paths)}  线程: {self.thread_count}')
-        print(f"点击间隔: {self.click_interval[0]}~{self.click_interval[1]}秒")
+        print(f"点击间隔: {self.click_interval[0]}~{self.click_interval[1]}秒  "
+              f"迟疑率: {self.think_chance:.0%}")
+        print(f"走神机制: 每点 {self.pause_every[0]}~{self.pause_every[1]} 次, "
+              f"停 {self.pause_duration[0]:.0f}~{self.pause_duration[1]:.0f} 秒")
         print(f"总循环次数: {'无限' if self.loop_count == -1 else self.loop_count}")
         if self.max_seconds is not None:
             print(f"运行时长: {self.max_seconds/60:g} 分钟, 到点自动停止")

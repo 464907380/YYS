@@ -96,15 +96,18 @@ class AdbBackend:
         return match_template(self.screenshot(), template_path, self.confidence)
 
     def tap(self, x: int, y: int):
-        """类真人点击: 随机前置延迟 + 偶发双击(位置随机化在 YYS 主循环里做)"""
-        time.sleep(random.uniform(0.05, 0.15))
-        self._input_tap(x, y)
-        if random.random() < self.double_click_prob:
-            time.sleep(random.uniform(0.08, 0.18))
-            self._input_tap(x, y)
+        """类真人点击: 反应延迟 + 按压时长 + 偶发手抖双击(位置微移)"""
+        time.sleep(random.uniform(0.05, 0.2))          # 看到到手按下去的反应时间
+        self._input_press(x, y)
+        if random.random() < self.double_click_prob:   # 偶发手抖点了两下
+            time.sleep(random.uniform(0.08, 0.2))
+            self._input_press(x + random.randint(-4, 4), y + random.randint(-4, 4))
 
-    def _input_tap(self, x: int, y: int):
-        self._run(['shell', 'input', 'tap', str(int(x)), str(int(y))])
+    def _input_press(self, x: int, y: int):
+        """同点 swipe 模拟真人按下-抬起(60~150ms 按压), 比 input tap 的瞬时事件更真实"""
+        d = random.randint(60, 150)
+        self._run(['shell', 'input', 'swipe', str(int(x)), str(int(y)),
+                   str(int(x)), str(int(y)), str(d)])
 
     def close(self):
         pass  # 保留 adb 连接, 方便下次秒连
