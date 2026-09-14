@@ -28,8 +28,10 @@ WINDOW_TITLE = 'MuMu安卓设备'   # 仅前台模式使用
 ADB_PATH = r'D:\Program Files\Netease\MuMu\nx_device\15.0\shell\adb.exe'
 ADB_SERIAL = '127.0.0.1:16384'  # MuMu 12+ 默认 adb 端口, 多开实例为 16384+32*n
 IMAGE_PATHS = [
-    '040631.png',   # 注意: 后台模式下模板要用 capture_template.py 重新截制!
-    '040728.png',
+    'template_232100.png',
+    'template_232136.png',
+    'template_232237.png',
+    # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
 CLICK_INTERVAL = (0.5, 1.2)     # 点击间隔; adb 截一帧约0.6s, 间隔太小没意义
