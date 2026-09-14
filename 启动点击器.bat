@@ -19,13 +19,18 @@ title YYS Clicker
 chcp 65001 >nul
 
 echo ============================================================
-echo   YYS auto clicker starting in 3 seconds...
-echo   ADB background mode: you can minimize MuMu, mouse is free
+echo   YYS auto clicker (ADB background: minimize MuMu, mouse free)
 echo   STOP: press Ctrl+C in this window
 echo ============================================================
+set "RUN_MIN="
+set /p RUN_MIN=Run for how many minutes? (Enter = unlimited): 
+set "ARGS="
+if not "%RUN_MIN%"=="" set "ARGS=--minutes %RUN_MIN%"
+
+echo Starting in 3 seconds...
 timeout /t 3 /nobreak
 
-%PY% YYS.py
+%PY% YYS.py %ARGS%
 
 echo.
 echo Program exited.

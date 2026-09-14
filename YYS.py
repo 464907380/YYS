@@ -8,6 +8,7 @@
   python YYS.py --dry-run              只截图识别不点击(验证模板用)
   python YYS.py --backend foreground   切回前台真实鼠标模式
   python YYS.py --loop 50              指定总循环次数
+  python YYS.py --minutes 60           运行 60 分钟后自动停止
   python YYS.py --list-devices         查看当前 adb 设备
 """
 import argparse
@@ -38,6 +39,7 @@ CLICK_INTERVAL = (0.0, 0.1)     # 每轮之间的额外等待; adb 截一帧约0
 MOVE_DURATION = (0.1, 0.2)      # 鼠标移动时长, 仅前台模式有效
 THREAD_COUNT = 1                # adb 模式建议 1(多线程会互相拖慢截图)
 LOOP_COUNT = -1                 # 总循环次数, -1 = 无限
+MAX_MINUTES = -1                # 最长运行时间(分钟), -1 = 不限时; 到点自动停止
 # ===============================================================
 
 
@@ -51,12 +53,15 @@ def humanize_point(m: Match):
 class HumanLikeClicker:
     def __init__(self, backend, image_paths: List[str],
                  click_interval=(0.5, 1.2), thread_count: int = 1,
-                 loop_count: int = -1, dry_run: bool = False):
+                 loop_count: int = -1, dry_run: bool = False,
+                 max_minutes: float = -1):
         self.backend = backend
         self.image_paths = image_paths
         self.click_interval = click_interval
         self.thread_count = thread_count
         self.loop_count = loop_count
+        self.max_seconds = max_minutes * 60 if max_minutes and max_minutes > 0 else None
+        self.start_time = 0.0
         self.dry_run = dry_run
         self.running = False
         self.threads: List[threading.Thread] = []
@@ -80,6 +85,11 @@ class HumanLikeClicker:
                 with self.lock:
                     if self.loop_count != -1 and self.completed_loops >= self.loop_count:
                         break
+
+                if self.max_seconds is not None and time.time() - self.start_time >= self.max_seconds:
+                    print(f'\n已达设定运行时长 {self.max_seconds/60:g} 分钟, 自动停止')
+                    self.running = False
+                    break
 
                 self.backend.prepare()
 
@@ -118,11 +128,16 @@ class HumanLikeClicker:
     def start(self):
         self.running = True
         self.completed_loops = 0
+        self.start_time = time.time()
         mode = '试运行(不点击)' if self.dry_run else type(self.backend).__name__
         print(f'开始类真人点击  后端: {mode}')
         print(f'模板数量: {len(self.image_paths)}  线程: {self.thread_count}')
         print(f"点击间隔: {self.click_interval[0]}~{self.click_interval[1]}秒")
         print(f"总循环次数: {'无限' if self.loop_count == -1 else self.loop_count}")
+        if self.max_seconds is not None:
+            print(f"运行时长: {self.max_seconds/60:g} 分钟, 到点自动停止")
+        else:
+            print('运行时长: 不限时')
         if isinstance(self.backend, ForegroundBackend):
             print('提示: 将鼠标移到屏幕左上角可触发安全停止')
         else:
@@ -163,6 +178,8 @@ def parse_args():
                    help='adb=后台(默认) foreground=前台真实鼠标')
     p.add_argument('--dry-run', action='store_true', help='只截图识别, 不真实点击')
     p.add_argument('--loop', type=int, default=LOOP_COUNT, help='总循环次数, -1=无限')
+    p.add_argument('--minutes', type=float, default=MAX_MINUTES,
+                   help='最长运行分钟数(支持小数), -1=不限时, 到点自动停止')
     p.add_argument('--threads', type=int, default=THREAD_COUNT, help='线程数')
     p.add_argument('--serial', default=ADB_SERIAL, help='adb 设备序列号')
     p.add_argument('--window', default=WINDOW_TITLE, help='前台模式的目标窗口标题')
@@ -193,6 +210,7 @@ def main():
             thread_count=max(1, args.threads),
             loop_count=args.loop,
             dry_run=args.dry_run,
+            max_minutes=args.minutes,
         )
         clicker.start()
     except KeyboardInterrupt:
