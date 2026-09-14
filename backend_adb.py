@@ -9,6 +9,7 @@ import subprocess
 import time
 from typing import List, Optional
 
+import numpy as np
 from PIL import Image
 
 from backend_base import Match, match_template
@@ -64,8 +65,32 @@ class AdbBackend:
         pass  # 后台模式无需把窗口带到前台
 
     def screenshot(self) -> Image.Image:
+        """raw 裸帧截图(跳过设备端PNG编码, 快约3倍); 解析失败自动兜底 PNG"""
+        data = self._run(['exec-out', 'screencap'], binary=True)
+        img = self._parse_raw_frame(data)
+        if img is not None:
+            return img
         data = self._run(['exec-out', 'screencap', '-p'], binary=True)
         return Image.open(io.BytesIO(data)).convert('RGB')
+
+    @staticmethod
+    def _parse_raw_frame(data: bytes) -> Optional[Image.Image]:
+        """解析 screencap 裸帧: 16字节头(w,h,fmt,colorspace) + RGBA像素"""
+        try:
+            if len(data) < 16:
+                return None
+            w = int.from_bytes(data[0:4], 'little')
+            h = int.from_bytes(data[4:8], 'little')
+            fmt = int.from_bytes(data[8:12], 'little')
+            if fmt != 1 or w <= 0 or h <= 0 or w > 8192 or h > 8192:  # fmt=1 即 RGBA_8888
+                return None
+            need = 16 + w * h * 4
+            if len(data) < need:
+                return None
+            px = np.frombuffer(data[16:need], dtype=np.uint8).reshape(h, w, 4)
+            return Image.fromarray(px, 'RGBA').convert('RGB')
+        except Exception:
+            return None
 
     def find(self, template_path: str) -> Optional[Match]:
         return match_template(self.screenshot(), template_path, self.confidence)

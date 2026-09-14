@@ -34,7 +34,7 @@ IMAGE_PATHS = [
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
-CLICK_INTERVAL = (0.5, 1.2)     # 点击间隔; adb 截一帧约0.6s, 间隔太小没意义
+CLICK_INTERVAL = (0.0, 0.1)     # 每轮之间的额外等待; adb 截一帧约0.6s, 设0即"出现就点"
 MOVE_DURATION = (0.1, 0.2)      # 鼠标移动时长, 仅前台模式有效
 THREAD_COUNT = 1                # adb 模式建议 1(多线程会互相拖慢截图)
 LOOP_COUNT = -1                 # 总循环次数, -1 = 无限
