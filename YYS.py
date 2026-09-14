@@ -1,232 +1,204 @@
-import pyautogui
-import win32gui
-import time
+# -*- coding: utf-8 -*-
+"""阴阳师类真人点击器 —— 支持两种后端:
+  adb        后台模式(默认): 通过 MuMu 自带 adb 截图+点击, 窗口可最小化, 不占用鼠标
+  foreground 前台模式: 原版方案, 真实鼠标点击, 需要模拟器窗口保持前台
+
+用法:
+  python YYS.py                        按下面配置区运行
+  python YYS.py --dry-run              只截图识别不点击(验证模板用)
+  python YYS.py --backend foreground   切回前台真实鼠标模式
+  python YYS.py --loop 50              指定总循环次数
+  python YYS.py --list-devices         查看当前 adb 设备
+"""
+import argparse
 import os
 import random
-import threading
-from typing import List, Tuple, Optional
 import signal
-import sys
+import threading
+import time
+from typing import List
 
-# 启用安全模式，鼠标移到角落可停止程序
-pyautogui.FAILSAFE = True
+from backend_adb import AdbBackend, list_devices
+from backend_base import Match
+from backend_foreground import ForegroundBackend
+
+# ============================ 配置区 ============================
+BACKEND = 'adb'                 # 'adb' = 后台(可最小化) | 'foreground' = 前台真实鼠标
+WINDOW_TITLE = 'MuMu安卓设备'   # 仅前台模式使用
+ADB_PATH = r'D:\Program Files\Netease\MuMu\nx_device\15.0\shell\adb.exe'
+ADB_SERIAL = '127.0.0.1:16384'  # MuMu 12+ 默认 adb 端口, 多开实例为 16384+32*n
+IMAGE_PATHS = [
+    '040631.png',   # 注意: 后台模式下模板要用 capture_template.py 重新截制!
+    '040728.png',
+]
+CONFIDENCE = 0.75               # 图像匹配阈值
+CLICK_INTERVAL = (0.5, 1.2)     # 点击间隔; adb 截一帧约0.6s, 间隔太小没意义
+MOVE_DURATION = (0.1, 0.2)      # 鼠标移动时长, 仅前台模式有效
+THREAD_COUNT = 1                # adb 模式建议 1(多线程会互相拖慢截图)
+LOOP_COUNT = -1                 # 总循环次数, -1 = 无限
+# ===============================================================
+
+
+def humanize_point(m: Match):
+    """在匹配区域内随机取点, 避免每次都点正中心(类真人)"""
+    if m.w > 8 and m.h > 8:
+        return m.x + random.randint(3, m.w - 3), m.y + random.randint(3, m.h - 3)
+    return m.x + m.w // 2, m.y + m.h // 2
+
 
 class HumanLikeClicker:
-    def __init__(self, window_title: str, image_paths: List[str], 
-                 click_interval: Tuple[float, float] = (0.5, 1.5),
-                 move_duration: Tuple[float, float] = (0.1, 0.5),
-                 thread_count: int = 2,
-                 loop_count: int = -1):  # 新增：循环次数参数
-        """
-        初始化类真人点击器
-        :param window_title: 目标窗口标题
-        :param image_paths: 要点击的图片路径列表
-        :param click_interval: 点击间隔时间范围(秒)
-        :param move_duration: 鼠标移动时间范围(秒)
-        :param thread_count: 线程数量
-        :param loop_count: 总循环次数，-1表示无限循环
-        """
-        self.window_title = window_title
+    def __init__(self, backend, image_paths: List[str],
+                 click_interval=(0.5, 1.2), thread_count: int = 1,
+                 loop_count: int = -1, dry_run: bool = False):
+        self.backend = backend
         self.image_paths = image_paths
         self.click_interval = click_interval
-        self.move_duration = move_duration
         self.thread_count = thread_count
-        self.loop_count = loop_count  # 保存总循环次数
-        self.window_rect = None
+        self.loop_count = loop_count
+        self.dry_run = dry_run
         self.running = False
-        self.threads = []
-        self.completed_loops = 0  # 已完成的循环计数
-        self.lock = threading.Lock()  # 用于线程安全的计数
-        
-        # 验证图片文件
+        self.threads: List[threading.Thread] = []
+        self.completed_loops = 0
+        self.lock = threading.Lock()
+
         for path in image_paths:
             if not os.path.exists(path):
-                raise FileNotFoundError(f"图片文件不存在: {path}")
-        
-        # 注册信号处理
+                raise FileNotFoundError(f'模板图片不存在: {path}')
+
         signal.signal(signal.SIGINT, self._signal_handler)
-        signal.signal(signal.SIGTERM, self._signal_handler)
 
     def _signal_handler(self, sig, frame):
-        """处理程序中断信号"""
-        print("\n收到停止信号，正在结束程序...")
-        self.stop_clicking()
-        sys.exit(0)
-
-    def get_window_rect(self) -> Optional[Tuple[int, int, int, int]]:
-        """获取目标窗口的位置和大小"""
-        hwnd = win32gui.FindWindow(None, self.window_title)
-        if not hwnd:
-            print(f"未找到窗口: {self.window_title}")
-            return None
-        return win32gui.GetWindowRect(hwnd)
-
-    def bring_window_to_front(self):
-        """将目标窗口置顶"""
-        hwnd = win32gui.FindWindow(None, self.window_title)
-        if hwnd:
-            win32gui.ShowWindow(hwnd, 9)  # 还原窗口
-            win32gui.SetForegroundWindow(hwnd)
-            time.sleep(random.uniform(0.3, 0.8))
-
-    def human_like_move_and_click(self, x: int, y: int, width: int, height: int):
-        """模拟人类方式移动鼠标并点击"""
-        # 在图片范围内随机选择点击点
-        click_x = x + random.randint(5, width - 5)
-        click_y = y + random.randint(5, height - 5)
-        
-        # 随机移动时间
-        move_time = random.uniform(*self.move_duration)
-        
-        # 平滑移动
-        pyautogui.moveTo(click_x, click_y, duration=move_time, tween=pyautogui.easeInOutQuad)
-        
-        # 随机延迟后点击
-        time.sleep(random.uniform(0.05, 0.1))
-        
-        # 随机单击或双击
-        if random.random() < 0.1:
-            pyautogui.doubleClick()
-        else:
-            pyautogui.mouseDown()
-            time.sleep(random.uniform(0.05, 0.15))
-            pyautogui.mouseUp()
-
-    def click_image_in_window(self, image_path: str) -> bool:
-        """在窗口中查找并点击指定图片"""
-        if not self.window_rect:
-            self.window_rect = self.get_window_rect()
-            if not self.window_rect:
-                return False
-                
-        left, top, right, bottom = self.window_rect
-        window_width = right - left
-        window_height = bottom - top
-        
-        try:
-            screenshot = pyautogui.screenshot(region=(left, top, window_width, window_height))
-            pos = pyautogui.locate(image_path, screenshot, confidence=0.75)
-            if pos:
-                self.human_like_move_and_click(
-                    left + pos.left, 
-                    top + pos.top,
-                    pos.width,
-                    pos.height
-                )
-                return True
-        except Exception as e:
-            print(f"处理图片 {os.path.basename(image_path)} 时出错: {str(e)}")
-            
-        return False
+        print('\n收到停止信号，正在结束程序...')
+        self.running = False
 
     def thread_worker(self, thread_id: int):
-        """线程工作函数，支持循环次数控制"""
-        print(f"线程 {thread_id} 启动")
+        print(f'线程 {thread_id} 启动')
         try:
             while self.running:
-                # 检查是否达到循环次数
                 with self.lock:
                     if self.loop_count != -1 and self.completed_loops >= self.loop_count:
                         break
-                
-                # 检查窗口位置
-                self.window_rect = self.get_window_rect()
-                if not self.window_rect:
-                    time.sleep(random.uniform(2, 4))
-                    continue
-                    
-                self.bring_window_to_front()
-                
-                # 随机选择图片点击
+
+                self.backend.prepare()
+
                 img_path = random.choice(self.image_paths)
                 img_name = os.path.basename(img_path)
-                
-                if self.click_image_in_window(img_path):
-                    print(f"线程 {thread_id} 点击了: {img_name}")
+
+                match = self.backend.find(img_path)
+                if match:
+                    x, y = humanize_point(match)
+                    if self.dry_run:
+                        print(f'[试运行] 线程 {thread_id} 命中 {img_name} '
+                              f'@({x},{y}) 置信度={match.score}')
+                    else:
+                        self.backend.tap(x, y)
+                        print(f'线程 {thread_id} 点击了: {img_name} '
+                              f'@({x},{y}) 置信度={match.score}')
                 else:
-                    print(f"线程 {thread_id} 未找到: {img_name}")
-                
-                # 完成一次点击，增加循环计数
+                    print(f'线程 {thread_id} 未找到: {img_name}')
+
                 with self.lock:
                     self.completed_loops += 1
                     current_loop = self.completed_loops
-                    
-                # 显示进度
+
                 if self.loop_count != -1:
-                    print(f"进度: {current_loop}/{self.loop_count}")
-                    # 检查是否完成所有循环
+                    print(f'进度: {current_loop}/{self.loop_count}')
                     if current_loop >= self.loop_count:
                         self.running = False
                         break
-                
-                # 随机等待
-                sleep_time = random.uniform(*self.click_interval)
-                time.sleep(sleep_time)
-        except Exception as e:
-            print(f"线程 {thread_id} 出错: {str(e)}")
-        finally:
-            print(f"线程 {thread_id} 结束")
 
-    def start_clicking(self):
-        """开始多线程点击"""
+                time.sleep(random.uniform(*self.click_interval))
+        except Exception as e:
+            print(f'线程 {thread_id} 出错: {e}')
+        finally:
+            print(f'线程 {thread_id} 结束')
+
+    def start(self):
         self.running = True
-        self.threads = []
-        self.completed_loops = 0  # 重置循环计数
-        
-        print(f"开始类真人点击，窗口: {self.window_title}")
-        print(f"线程数量: {self.thread_count}")
+        self.completed_loops = 0
+        mode = '试运行(不点击)' if self.dry_run else type(self.backend).__name__
+        print(f'开始类真人点击  后端: {mode}')
+        print(f'模板数量: {len(self.image_paths)}  线程: {self.thread_count}')
         print(f"点击间隔: {self.click_interval[0]}~{self.click_interval[1]}秒")
         print(f"总循环次数: {'无限' if self.loop_count == -1 else self.loop_count}")
-        print("提示: 将鼠标移到屏幕角落可触发安全停止")
-        
-        # 创建并启动线程
+        if isinstance(self.backend, ForegroundBackend):
+            print('提示: 将鼠标移到屏幕左上角可触发安全停止')
+        else:
+            print('提示: 模拟器窗口可最小化; 停止方式为本窗口按 Ctrl+C')
+
+        if not self.backend.connect():
+            print('后端初始化失败, 程序退出')
+            return
+
         for i in range(self.thread_count):
-            thread = threading.Thread(target=self.thread_worker, args=(i,), daemon=True)
-            self.threads.append(thread)
-            thread.start()
-            time.sleep(random.uniform(0.2, 0.5))  # 错开启动时间
-        
-        # 主线程等待
+            t = threading.Thread(target=self.thread_worker, args=(i,), daemon=True)
+            self.threads.append(t)
+            t.start()
+            time.sleep(random.uniform(0.2, 0.5))
+
         try:
-            while self.running and any(thread.is_alive() for thread in self.threads):
-                time.sleep(1)
+            while self.running and any(t.is_alive() for t in self.threads):
+                time.sleep(0.5)
         except KeyboardInterrupt:
-            print("\n用户中断程序")
+            print('\n用户中断程序')
         finally:
-            self.stop_clicking()
-            print(f"已完成 {self.completed_loops} 次点击")
+            self.running = False
+            self.stop()
+            print(f'已完成 {self.completed_loops} 次点击')
 
-    def stop_clicking(self):
-        """停止所有点击线程"""
-        self.running = False
-        print("正在停止所有线程...")
-        for thread in self.threads:
-            if thread.is_alive():
-                thread.join(timeout=2)
-        print("所有线程已停止")
+    def stop(self):
+        print('正在停止所有线程...')
+        for t in self.threads:
+            if t.is_alive():
+                t.join(timeout=2)
+        self.backend.close()
+        print('所有线程已停止')
 
-if __name__ == "__main__":
-    # 配置参数
-    WINDOW_TITLE = "MuMu安卓设备"  # 替换为你的目标窗口标题
-    IMAGE_PATHS = [
-        "040631.png",  # 替换为你的图片路径
-        "040728.png",
-        # 可以添加更多图片路径
-    ]
-    CLICK_INTERVAL = (0.1, 0.2)  # 点击间隔范围
-    MOVE_DURATION = (0.1, 0.2)   # 鼠标移动时间范围
-    THREAD_COUNT = 2             # 线程数量
-    LOOP_COUNT = -1              # 总循环次数，-1表示无限循环
-    
+
+def parse_args():
+    p = argparse.ArgumentParser(description='阴阳师类真人点击器')
+    p.add_argument('--backend', choices=['adb', 'foreground'], default=BACKEND,
+                   help='adb=后台(默认) foreground=前台真实鼠标')
+    p.add_argument('--dry-run', action='store_true', help='只截图识别, 不真实点击')
+    p.add_argument('--loop', type=int, default=LOOP_COUNT, help='总循环次数, -1=无限')
+    p.add_argument('--threads', type=int, default=THREAD_COUNT, help='线程数')
+    p.add_argument('--serial', default=ADB_SERIAL, help='adb 设备序列号')
+    p.add_argument('--window', default=WINDOW_TITLE, help='前台模式的目标窗口标题')
+    p.add_argument('--list-devices', action='store_true', help='列出 adb 设备后退出')
+    return p.parse_args()
+
+
+def build_backend(args):
+    if args.backend == 'adb':
+        return AdbBackend(adb_path=ADB_PATH, serial=args.serial,
+                          confidence=CONFIDENCE)
+    return ForegroundBackend(window_title=args.window, confidence=CONFIDENCE,
+                             move_duration=MOVE_DURATION)
+
+
+def main():
+    args = parse_args()
+    if args.list_devices:
+        for line in list_devices(ADB_PATH):
+            print(line)
+        return
     try:
+        backend = build_backend(args)
         clicker = HumanLikeClicker(
-            window_title=WINDOW_TITLE,
+            backend=backend,
             image_paths=IMAGE_PATHS,
             click_interval=CLICK_INTERVAL,
-            move_duration=MOVE_DURATION,
-            thread_count=THREAD_COUNT,
-            loop_count=LOOP_COUNT  # 指定循环次数
+            thread_count=max(1, args.threads),
+            loop_count=args.loop,
+            dry_run=args.dry_run,
         )
-        clicker.start_clicking()
+        clicker.start()
+    except KeyboardInterrupt:
+        print('\n用户中断程序')
     except Exception as e:
-        print(f"程序错误: {str(e)}")
+        print(f'程序错误: {e}')
+
+
+if __name__ == '__main__':
+    main()
+

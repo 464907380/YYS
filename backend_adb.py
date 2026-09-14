@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""ADB 后台后端: 截图/点击都通过 MuMu 自带 adb 完成。
+窗口可以最小化, 不占用真实鼠标。adb 命令输出走安卓系统输入管道,
+触屏事件与真人一致度高。"""
+import io
+import os
+import random
+import subprocess
+import time
+from typing import List, Optional
+
+from PIL import Image
+
+from backend_base import Match, match_template
+
+CREATE_NO_WINDOW = 0x08000000  # 防止每次调用 adb 都弹出黑色控制台窗口
+
+
+def list_devices(adb_path: str) -> List[str]:
+    """列出当前 adb 设备(调试用)"""
+    proc = subprocess.run([adb_path, 'devices', '-l'], capture_output=True,
+                          creationflags=CREATE_NO_WINDOW)
+    return proc.stdout.decode('utf-8', 'replace').strip().splitlines()
+
+
+class AdbBackend:
+    def __init__(self, adb_path: str, serial: str = '127.0.0.1:16384',
+                 confidence: float = 0.75, double_click_prob: float = 0.1):
+        self.adb_path = adb_path
+        self.serial = serial
+        self.confidence = confidence
+        self.double_click_prob = double_click_prob
+
+    # ---------------- adb 基础 ----------------
+    def _run(self, args, timeout: float = 20, binary: bool = False,
+             use_serial: bool = True) -> object:
+        cmd = [self.adb_path]
+        if use_serial:
+            cmd += ['-s', self.serial]
+        cmd += list(args)
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                              creationflags=CREATE_NO_WINDOW)
+        if proc.returncode != 0:
+            err = proc.stderr.decode('utf-8', 'replace').strip()
+            raise RuntimeError(f'adb 命令失败: {" ".join(args)} -> {err}')
+        return proc.stdout if binary else proc.stdout.decode('utf-8', 'replace').strip()
+
+    # ---------------- Backend 接口 ----------------
+    def connect(self) -> bool:
+        if not os.path.exists(self.adb_path):
+            raise FileNotFoundError(f'找不到 adb.exe: {self.adb_path}')
+        out = self._run(['connect', self.serial], use_serial=False)
+        print(f'adb: {out}')
+        try:
+            state = self._run(['get-state'])
+        except RuntimeError as e:
+            raise RuntimeError(f'adb 设备不可用({self.serial}), 请确认模拟器已启动。详情: {e}')
+        if state != 'device':
+            raise RuntimeError(f'adb 设备状态异常: {state}')
+        print(f'adb 设备就绪: {self.serial}')
+        return True
+
+    def prepare(self):
+        pass  # 后台模式无需把窗口带到前台
+
+    def screenshot(self) -> Image.Image:
+        data = self._run(['exec-out', 'screencap', '-p'], binary=True)
+        return Image.open(io.BytesIO(data)).convert('RGB')
+
+    def find(self, template_path: str) -> Optional[Match]:
+        return match_template(self.screenshot(), template_path, self.confidence)
+
+    def tap(self, x: int, y: int):
+        """类真人点击: 随机前置延迟 + 偶发双击(位置随机化在 YYS 主循环里做)"""
+        time.sleep(random.uniform(0.05, 0.15))
+        self._input_tap(x, y)
+        if random.random() < self.double_click_prob:
+            time.sleep(random.uniform(0.08, 0.18))
+            self._input_tap(x, y)
+
+    def _input_tap(self, x: int, y: int):
+        self._run(['shell', 'input', 'tap', str(int(x)), str(int(y))])
+
+    def close(self):
+        pass  # 保留 adb 连接, 方便下次秒连

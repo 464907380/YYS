@@ -1,0 +1,9 @@
+# YYS 类真人点击器 依赖清单
+# 安装命令（国内建议带清华镜像）：
+#   python -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 版本号与当前已验证可用的环境一致，请勿随意改动
+pyautogui==0.9.54      # 鼠标模拟 / 截图识别
+pywin32==312           # win32gui 查找窗口（YYS.py 中 import win32gui）
+opencv-python==5.0.0.93 # pyautogui.locate 的 confidence 参数必须依赖 OpenCV
+pillow==12.3.0         # 截图处理（pyautogui 依赖）
