@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(ROOT, 'workflow.json')
 HTML_FILE = os.path.join(ROOT, 'webui.html')
 PORT = 8765
+__version__ = 'v2.1(网页截模板版)'   # 显示在页面右上角, 用于确认服务是新代码
 
 DEFAULT_CONFIG = {
     'mode': 'flow',
@@ -375,7 +376,7 @@ class WebUI:
             running = bool(self.engine_thread and self.engine_thread.is_alive())
             tail = list(self.logs)[-40:]
         eng = self.engine if running else None
-        return {'running': running, 'logs': tail,
+        return {'running': running, 'logs': tail, 'version': __version__,
                 'current_step': getattr(eng, 'current_step', None),
                 'state': getattr(eng, 'state', None)}
 
@@ -401,7 +402,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/':
             with open(HTML_FILE, 'rb') as f:
-                self._send(200, f.read(), 'text/html; charset=utf-8')
+                data = f.read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')   # 禁止缓存, 保证页面与代码同步
+            self.end_headers()
+            self.wfile.write(data)
         elif path == '/api/templates':
             self._send(200, list_templates())
         elif path == '/api/config':

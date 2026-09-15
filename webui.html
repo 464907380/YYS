@@ -39,7 +39,7 @@
 </style>
 </head>
 <body>
-<header>YYS 挂机流程配置器</header>
+<header>YYS 挂机流程配置器 <span id="verTag" style="font-size:11px;opacity:.65;float:right;margin-top:3px"></span></header>
 <div class="wrap">
  <div class="card">
   <h2>运行模式</h2>
@@ -117,8 +117,12 @@ async function api(path, body){
   const opt = body !== undefined
     ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}
     : {};
-  const r = await fetch(path, opt);
-  return r.json();
+  try{
+    const r = await fetch(path, opt);
+    return await r.json();
+  }catch(e){
+    return {ok:false, msg:'请求失败: ' + e.message + ' (服务可能是旧版本, 请关闭 YYS WebUI 窗口后重新双击 网页配置器.bat)'};
+  }
 }
 
 async function init(){
@@ -223,13 +227,20 @@ async function openCapture(){
   const mask = document.getElementById('capMask');
   mask.style.display = 'flex';
   const msg = document.getElementById('capMsg');
-  msg.textContent = '正在截取模拟器画面…';
-  resetSel();
-  const r = await api('/api/capture', {});
-  if(!r.ok){ msg.textContent = r.msg; return; }
-  capData = r.image;
-  document.getElementById('capImg').src = capData;
-  msg.textContent = '';
+  try{
+    msg.textContent = '正在截取模拟器画面…';
+    resetSel();
+    const r = await api('/api/capture', {});
+    if(!r || !r.ok){
+      msg.textContent = (r && r.msg) || '服务返回异常: ' + JSON.stringify(r);
+      return;
+    }
+    capData = r.image;
+    document.getElementById('capImg').src = capData;
+    msg.textContent = '';
+  }catch(e){
+    msg.textContent = '截图出错: ' + e.message + ' (请重启 网页配置器.bat 后再试)';
+  }
 }
 function closeCapture(){
   document.getElementById('capMask').style.display = 'none';
@@ -389,6 +400,8 @@ async function stopEngine(){
 async function poll(){
   try{
     const s = await api('/api/status');
+    const ver = document.getElementById('verTag');
+    if(ver && s.version) ver.textContent = s.version;
     document.getElementById('runStatus').textContent = s.running
       ? `● 运行中 · 当前步骤 ${s.current_step ?? '-'} · 状态 ${s.state ?? '-'}`
       : '○ 已停止';
