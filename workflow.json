@@ -1,15 +1,15 @@
 {
-  "steps": [
-    {
-      "missing_click": "template_232136.png",
-      "template": "template_232100.png",
-      "missing_goto": null,
-      "success_goto": null,
-      "missing_timeout": 3
-    }
-  ],
+  "mode": "flow",
   "free": {
     "templates": []
   },
-  "mode": "flow"
+  "steps": [
+    {
+      "template": "",
+      "missing_click": "",
+      "missing_timeout": 3,
+      "success_goto": null,
+      "missing_goto": null
+    }
+  ]
 }

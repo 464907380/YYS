@@ -53,6 +53,125 @@ def list_templates():
                   if f.lower().endswith('.png') and f.startswith('template'))
 
 
+# ---------------- 模板文件管理(增/改/删/重命名) ----------------
+import base64
+import re
+import urllib.parse
+from io import BytesIO
+
+from PIL import Image
+
+NAME_RE = re.compile(r'^[\w\-]{1,48}$', re.UNICODE)   # 中文/字母/数字/下划线/横线
+
+
+def safe_basename(name):
+    """校验文件名, 防目录穿越; 必须是 .png 且只含安全字符"""
+    if not isinstance(name, str):
+        return None
+    if '/' in name or '\\' in name:
+        return None
+    base = os.path.basename(name.strip())
+    stem, ext = os.path.splitext(base)
+    if ext.lower() != '.png' or not NAME_RE.match(stem):
+        return None
+    return base
+
+
+def decode_dataurl(dataurl):
+    """data:image/png;base64,... → PIL Image(校验确为图片)"""
+    if not isinstance(dataurl, str) or not dataurl.startswith('data:image'):
+        return None
+    try:
+        raw = base64.b64decode(dataurl.split(',', 1)[1])
+        img = Image.open(BytesIO(raw))
+        img.load()
+        return img
+    except Exception:
+        return None
+
+
+def _replace_in_config(cfg, old, new):
+    """重命名文件后同步替换配置里的所有引用"""
+    for s in cfg.get('steps', []):
+        if s.get('template') == old:
+            s['template'] = new
+        if s.get('missing_click') == old:
+            s['missing_click'] = new
+    free = cfg.get('free', {})
+    free['templates'] = [new if t == old else t for t in free.get('templates', [])]
+
+
+def _remove_from_config(cfg, name):
+    for s in cfg.get('steps', []):
+        if s.get('template') == name:
+            s['template'] = ''
+        if s.get('missing_click') == name:
+            s['missing_click'] = ''
+    free = cfg.get('free', {})
+    free['templates'] = [t for t in free.get('templates', []) if t != name]
+
+
+def api_template_add(body):
+    stem = str(body.get('name') or '').strip()
+    if stem.lower().endswith('.png'):
+        stem = stem[:-4]
+    if not NAME_RE.match(stem):   # 先校验原始名, 防止 'x.y' 被 splitext 剥成 'x' 绕过
+        return 400, {'ok': False, 'msg': '名称只允许中文/字母/数字/下划线/横线, 1~48字符'}
+    img = decode_dataurl(body.get('data'))
+    if img is None:
+        return 400, {'ok': False, 'msg': '不是有效的图片文件'}
+    fname = f'template_{stem}.png'
+    if os.path.exists(os.path.join(ROOT, fname)):
+        return 400, {'ok': False, 'msg': f'{fname} 已存在'}
+    img.save(os.path.join(ROOT, fname), 'PNG')
+    return 200, {'ok': True, 'name': fname, 'msg': f'已添加 {fname}'}
+
+
+def api_template_rename(body):
+    old = safe_basename(body.get('old') or '')
+    stem = str(body.get('new') or '').strip()
+    if stem.lower().endswith('.png'):
+        stem = stem[:-4]
+    if not old or not NAME_RE.match(stem):
+        return 400, {'ok': False, 'msg': '名称非法'}
+    new = f'template_{stem}.png'
+    if old != new:
+        if os.path.exists(os.path.join(ROOT, new)):
+            return 400, {'ok': False, 'msg': f'{new} 已存在'}
+        os.rename(os.path.join(ROOT, old), os.path.join(ROOT, new))
+        cfg = load_config()
+        _replace_in_config(cfg, old, new)
+        save_config(cfg)
+    return 200, {'ok': True, 'name': new, 'msg': f'已重命名为 {new}(配置引用已同步)'}
+
+
+def api_template_replace(body):
+    name = safe_basename(body.get('name') or '')
+    if not name:
+        return 400, {'ok': False, 'msg': '名称非法'}
+    img = decode_dataurl(body.get('data'))
+    if img is None:
+        return 400, {'ok': False, 'msg': '不是有效的图片文件'}
+    if not os.path.exists(os.path.join(ROOT, name)):
+        return 400, {'ok': False, 'msg': f'{name} 不存在, 请用"添加"'}
+    img.save(os.path.join(ROOT, name), 'PNG')
+    return 200, {'ok': True, 'msg': f'{name} 内容已更新'}
+
+
+def api_template_delete(body):
+    name = safe_basename(body.get('name') or '')
+    if not name:
+        return 400, {'ok': False, 'msg': '名称非法'}
+    path = os.path.join(ROOT, name)
+    if not os.path.exists(path):
+        return 400, {'ok': False, 'msg': '文件不存在'}
+    os.remove(path)
+    cfg = load_config()
+    _remove_from_config(cfg, name)
+    save_config(cfg)
+    return 200, {'ok': True, 'msg': f'已删除 {name}(配置引用已清空)'}
+
+
 class WorkflowEngine:
     """流程模式执行器: 步骤状态机 WAITING→CLICKED→(消失)推进; 等不到→FALLBACK 兜底"""
 
@@ -243,6 +362,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, load_config())
         elif path == '/api/status':
             self._send(200, CONF.status())
+        elif path == '/api/template/preview':
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name = safe_basename((qs.get('name') or [''])[0])
+            if not name:
+                return self._send(400, {'ok': False, 'msg': '名称非法'})
+            p = os.path.join(ROOT, name)
+            if not os.path.exists(p):
+                return self._send(404, {'ok': False, 'msg': '文件不存在'})
+            with open(p, 'rb') as f:
+                self._send(200, f.read(), 'image/png')
         else:
             self._send(404, {'error': 'not found'})
 
@@ -258,6 +387,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/stop':
             ok, msg = CONF.stop_engine()
             self._send(200 if ok else 400, {'ok': ok, 'msg': msg})
+        elif path == '/api/template/add':
+            self._send(*api_template_add(body))
+        elif path == '/api/template/rename':
+            self._send(*api_template_rename(body))
+        elif path == '/api/template/replace':
+            self._send(*api_template_replace(body))
+        elif path == '/api/template/delete':
+            self._send(*api_template_delete(body))
         else:
             self._send(404, {'error': 'not found'})
 

@@ -24,6 +24,15 @@
  .free-list label{border:1px solid #ccd;padding:4px 9px;border-radius:4px;background:#fafafa;font-size:13px}
  .status{font-size:13px;color:#555}
  .hint{font-size:12px;color:#888;margin-top:6px;line-height:1.6}
+ .tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+ .tpl-item{border:1px solid #dde;border-radius:6px;padding:8px;text-align:center;font-size:12px}
+ .tpl-item img{width:100%;height:48px;object-fit:contain;cursor:zoom-in;background:#f6f6f6;border:1px solid #eee}
+ .tpl-name{margin:5px 0;word-break:break-all;font-weight:bold}
+ .tpl-btns button{padding:2px 7px;margin:0 2px;font-size:12px}
+ .filebtn{display:inline-block;padding:5px 12px;border:1px solid #888;border-radius:4px;background:#fff;cursor:pointer;font-size:14px}
+ #pvMask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);align-items:center;justify-content:center;z-index:9}
+ #pvMask .pv-box{background:#fff;padding:14px 18px;border-radius:8px;text-align:center;max-width:90vw}
+ #pvImg{max-width:78vw;max-height:64vh;image-rendering:pixelated;border:1px solid #ccc;background:#fafafa}
 </style>
 </head>
 <body>
@@ -54,6 +63,16 @@
   <div style="margin-top:8px"><button onclick="addStep()">+ 添加步骤</button></div>
  </div>
  <div class="card">
+  <h2>模板图片管理</h2>
+  <div style="margin-bottom:10px">
+   <label class="filebtn">+ 添加图片(可多选 PNG)
+    <input type="file" accept="image/png" multiple style="display:none" onchange="addFiles(this)">
+   </label>
+   <span class="hint" style="display:inline">上传后自动加 template_ 前缀 · 点击缩略图放大预览 · 更改=重新上传同名图</span>
+  </div>
+  <div class="tpl-grid" id="tplGrid"></div>
+ </div>
+ <div class="card">
   <h2>控制</h2>
   <button class="primary" onclick="startEngine(false)">▶ 启动(真实点击)</button>
   <button class="warn" onclick="startEngine(true)">▶ 试运行(不点击)</button>
@@ -63,6 +82,14 @@
   <div class="status" id="runStatus" style="margin-top:6px">加载中…</div>
  </div>
  <div class="card"><h2>运行日志</h2><div id="log">等待中…</div></div>
+</div>
+<div id="pvMask" onclick="closePreview()">
+ <div class="pv-box" onclick="event.stopPropagation()">
+  <div id="pvName" style="margin-bottom:6px;font-weight:bold"></div>
+  <img id="pvImg">
+  <div id="pvSize" class="status" style="margin:6px 0"></div>
+  <div><button onclick="closePreview()">关闭</button></div>
+ </div>
 </div>
 <script>
 let cfg = null, templates = [];
@@ -82,7 +109,91 @@ async function init(){
   if(!cfg.free) cfg.free = {templates:[]};
   document.querySelectorAll('input[name=mode]')
     .forEach(r => r.checked = (r.value === (cfg.mode || 'flow')));
-  renderFree(); renderSteps(); setMode(); setInterval(poll, 1000);
+  renderFree(); renderSteps(); renderTplMgr(); setMode(); setInterval(poll, 1000);
+}
+
+async function refreshAll(){
+  templates = await api('/api/templates');
+  cfg = await api('/api/config');
+  if(!cfg.steps) cfg.steps = [];
+  if(!cfg.free) cfg.free = {templates:[]};
+  renderFree(); renderSteps(); renderTplMgr();
+}
+
+let tplStamp = Date.now();   // 预览图缓存戳
+
+function renderTplMgr(){
+  const grid = document.getElementById('tplGrid');
+  grid.innerHTML = templates.map(t=>{
+    const fid = 'rep_' + t.replace(/[^A-Za-z0-9]/g,'');
+    return `<div class="tpl-item">
+      <img src="/api/template/preview?name=${encodeURIComponent(t)}&t=${tplStamp}" onclick="openPreview('${t}')" title="点击放大预览">
+      <div class="tpl-name">${t}</div>
+      <div class="tpl-btns">
+        <button onclick="renameTpl('${t}')">重命名</button>
+        <button onclick="document.getElementById('${fid}').click()">更改</button>
+        <input type="file" id="${fid}" accept="image/png" style="display:none" onchange="replaceTpl('${t}',this)">
+        <button onclick="deleteTpl('${t}')">删除</button>
+      </div>
+    </div>`;
+  }).join('') || '(还没有模板图片, 点击上方按钮添加或用 截模板.bat 截图)';
+}
+
+function openPreview(name){
+  const img = document.getElementById('pvImg');
+  img.src = '/api/template/preview?name=' + encodeURIComponent(name) + '&t=' + Date.now();
+  img.onload = () => {
+    document.getElementById('pvSize').textContent =
+      '尺寸: ' + img.naturalWidth + ' × ' + img.naturalHeight;
+  };
+  document.getElementById('pvName').textContent = name;
+  document.getElementById('pvMask').style.display = 'flex';
+}
+function closePreview(){ document.getElementById('pvMask').style.display = 'none'; }
+
+async function addFiles(input){
+  if(!input.files.length) return;
+  let ok = 0, fails = [];
+  for(const file of input.files){
+    const stem = file.name.replace(/\.png$/i,'').replace(/^template_/,'');
+    const data = await new Promise(res=>{
+      const r = new FileReader(); r.onload = ()=>res(r.result); r.readAsDataURL(file);
+    });
+    const r = await api('/api/template/add', {name:stem, data});
+    r.ok ? ok++ : fails.push(file.name + ': ' + (r.msg||'失败'));
+  }
+  input.value = '';
+  await refreshAll();
+  tplStamp = Date.now(); renderTplMgr();
+  alert(fails.length ? `成功 ${ok} 个, 失败:\n` + fails.join('\n') : `成功添加 ${ok} 个模板`);
+}
+
+async function renameTpl(name){
+  const stem = name.replace(/^template_/,'').replace(/\.png$/,'');
+  const nv = prompt('新名称(自动加 template_ 前缀和 .png 后缀):', stem);
+  if(nv === null) return;
+  const r = await api('/api/template/rename', {old:name, new:nv.trim()});
+  alert(r.msg || (r.ok ? '已重命名' : '失败'));
+  if(r.ok){ await refreshAll(); tplStamp = Date.now(); renderTplMgr(); }
+}
+
+async function replaceTpl(name, input){
+  const file = input.files[0];
+  if(!file) return;
+  const data = await new Promise(res=>{
+    const r = new FileReader(); r.onload = ()=>res(r.result); r.readAsDataURL(file);
+  });
+  const r = await api('/api/template/replace', {name, data});
+  alert(r.msg || (r.ok ? '已替换' : '失败'));
+  input.value = '';
+  if(r.ok){ tplStamp = Date.now(); renderTplMgr(); }
+}
+
+async function deleteTpl(name){
+  if(!confirm('确定删除 ' + name + ' ?\n流程/自由模式里的引用会一并清空。')) return;
+  const r = await api('/api/template/delete', {name});
+  alert(r.msg || (r.ok ? '已删除' : '失败'));
+  if(r.ok) await refreshAll();
 }
 
 function setMode(){
