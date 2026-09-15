@@ -280,7 +280,9 @@ class WorkflowEngine:
             # 兜底阶段找兜底图, 正常阶段找本步目标图
             target = (step.get('missing_click') or '') if in_fallback else step['template']
             name = os.path.basename(target)
-            match = self.backend.find(target) if target else None
+            # 找出画面上该图的所有出现位置, 随机选一个点击(多目标时不会只盯着同一个)
+            matches = self.backend.find_all(target) if target else []
+            match = random.choice(matches) if matches else None
 
             if match:
                 x, y = humanize_point(match)

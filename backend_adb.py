@@ -12,7 +12,7 @@ from typing import List, Optional
 import numpy as np
 from PIL import Image
 
-from backend_base import Match, match_template
+from backend_base import Match, match_template, match_template_all
 
 CREATE_NO_WINDOW = 0x08000000  # 防止每次调用 adb 都弹出黑色控制台窗口
 
@@ -94,6 +94,11 @@ class AdbBackend:
 
     def find(self, template_path: str) -> Optional[Match]:
         return match_template(self.screenshot(), template_path, self.confidence)
+
+    def find_all(self, template_path: str, max_results: int = 20) -> List[Match]:
+        """查找画面上该模板的所有出现位置(随机点击多目标时用)"""
+        return match_template_all(self.screenshot(), template_path,
+                                  self.confidence, max_results=max_results)
 
     def tap(self, x: int, y: int):
         """类真人点击: 反应延迟 + 按压时长 + 偶发手抖双击(位置微移)"""
