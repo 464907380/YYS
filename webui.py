@@ -276,10 +276,9 @@ class WorkflowEngine:
             os.path.basename(s['template']) for s in steps))
         while self._running:
             step = steps[cur]
-            if state in ('WAITING', 'CLICKED'):
-                target = step['template']
-            else:
-                target = step.get('missing_click') or ''
+            in_fallback = (state == 'FALLBACK')
+            # 兜底阶段找兜底图, 正常阶段找本步目标图
+            target = (step.get('missing_click') or '') if in_fallback else step['template']
             name = os.path.basename(target)
             match = self.backend.find(target) if target else None
 
@@ -290,14 +289,24 @@ class WorkflowEngine:
                 else:
                     self.backend.tap(x, y)
                     self._log(f'点击 {name} @({x},{y}) 置信度={match.score}')
-                if state == 'WAITING':
-                    state, wait = 'CLICKED', 0
-                elif state == 'FALLBACK':
-                    state = 'FALLBACK_CLICKED'
+                # 点中即推进: 立即进入下一步, 下一步的图未出现时由其自身等待/兜底逻辑处理
+                goto = step.get('missing_goto') if in_fallback else step.get('success_goto')
+                nxt = self._next(cur, goto, n)
+                if in_fallback:
+                    self._log(f'兜底图已点 → 进入步骤 {nxt + 1}')
+                else:
+                    self._log(f'步骤 {cur + 1} 完成 → 进入步骤 {nxt + 1}')
+                cur, state, wait = nxt, 'WAITING', 0
             else:
-                if state == 'WAITING':
+                wait += 1
+                if in_fallback:
+                    self._log(f'兜底图 {name} 等待 ({wait}/{self.FALLBACK_TIMEOUT})')
+                    if wait >= self.FALLBACK_TIMEOUT:
+                        nxt = self._next(cur, step.get('missing_goto'), n)
+                        self._log(f'兜底图也未出现 → 跳到步骤 {nxt + 1}')
+                        cur, state, wait = nxt, 'WAITING', 0
+                else:
                     timeout = int(step.get('missing_timeout') or 0)
-                    wait += 1
                     self._log(f'步骤{cur + 1}: 等待 {name} '
                               f'({wait}/{timeout if timeout else "∞"})')
                     if timeout and wait >= timeout:
@@ -309,21 +318,6 @@ class WorkflowEngine:
                             nxt = self._next(cur, step.get('success_goto'), n)
                             self._log(f'{name} 未出现且无兜底 → 跳到步骤 {nxt + 1}')
                             cur, wait = nxt, 0
-                elif state == 'CLICKED':
-                    nxt = self._next(cur, step.get('success_goto'), n)
-                    self._log(f'{name} 已消失 → 进入步骤 {nxt + 1}')
-                    cur, state, wait = nxt, 'WAITING', 0
-                elif state == 'FALLBACK':
-                    wait += 1
-                    self._log(f'兜底图 {name} 等待 ({wait}/{self.FALLBACK_TIMEOUT})')
-                    if wait >= self.FALLBACK_TIMEOUT:
-                        nxt = self._next(cur, step.get('missing_goto'), n)
-                        self._log(f'兜底图也未出现 → 跳到步骤 {nxt + 1}')
-                        cur, state, wait = nxt, 'WAITING', 0
-                else:  # FALLBACK_CLICKED
-                    nxt = self._next(cur, step.get('missing_goto'), n)
-                    self._log(f'兜底图 {name} 已消失 → 进入步骤 {nxt + 1}')
-                    cur, state, wait = nxt, 'WAITING', 0
 
             self.current_step, self.state = cur + 1, state
             rounds += 1
