@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>YYS 挂机流程配置器</title>
+<style>
+ body{font-family:"Microsoft YaHei",sans-serif;margin:0;background:#f4f6f8;color:#222}
+ header{background:#2c3e50;color:#fff;padding:12px 24px;font-size:18px}
+ .wrap{max-width:980px;margin:16px auto;padding:0 12px}
+ .card{background:#fff;border-radius:8px;padding:14px 18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+ h2{font-size:15px;margin:4px 0 10px}
+ table{border-collapse:collapse;width:100%;font-size:13px}
+ th,td{border:1px solid #dde;padding:5px 6px;text-align:center}
+ th{background:#eef2f6}
+ select,input[type=number]{padding:2px;max-width:190px}
+ button{padding:5px 12px;margin-right:6px;cursor:pointer;border:1px solid #888;background:#fff;border-radius:4px}
+ button.primary{background:#2e7d32;color:#fff;border-color:#2e7d32}
+ button.danger{background:#c62828;color:#fff;border-color:#c62828}
+ button.warn{background:#ef6c00;color:#fff;border-color:#ef6c00}
+ button.mini{padding:2px 7px;margin:0 1px}
+ #log{background:#141a20;color:#8fd694;font:12px/1.55 Consolas,monospace;height:230px;overflow-y:auto;padding:9px;white-space:pre-wrap;border-radius:6px}
+ .modes label{margin-right:18px}
+ .free-list{display:flex;flex-wrap:wrap;gap:6px}
+ .free-list label{border:1px solid #ccd;padding:4px 9px;border-radius:4px;background:#fafafa;font-size:13px}
+ .status{font-size:13px;color:#555}
+ .hint{font-size:12px;color:#888;margin-top:6px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>YYS 挂机流程配置器</header>
+<div class="wrap">
+ <div class="card">
+  <h2>运行模式</h2>
+  <div class="modes">
+   <label><input type="radio" name="mode" value="flow" checked onchange="setMode()"> 流程模式(按步骤顺序点击, 支持兜底)</label>
+   <label><input type="radio" name="mode" value="free" onchange="setMode()"> 自由模式(随机轮换所选图片)</label>
+  </div>
+ </div>
+ <div class="card" id="freeCard" style="display:none">
+  <h2>自由模式 · 参与随机轮换的图片</h2>
+  <div class="free-list" id="freeList"></div>
+ </div>
+ <div class="card" id="flowCard">
+  <h2>流程步骤 · 从上到下循环执行</h2>
+  <div class="hint">每一步: 等目标图片出现 → 点它 → 它消失后进入下一步(或你指定的步骤)。
+   若等不到, 可配置"找不到时改点"某张图(例如点返回/关闭按钮), 点掉兜底图后再去指定步骤。</div>
+  <table>
+   <thead><tr>
+    <th style="width:34px">#</th><th>目标图片</th><th>点掉后去</th>
+    <th>找不到时改点</th><th style="width:90px">等几轮算找不到</th><th>兜底完去</th><th style="width:96px">操作</th>
+   </tr></thead>
+   <tbody id="stepsBody"></tbody>
+  </table>
+  <div style="margin-top:8px"><button onclick="addStep()">+ 添加步骤</button></div>
+ </div>
+ <div class="card">
+  <h2>控制</h2>
+  <button class="primary" onclick="startEngine(false)">▶ 启动(真实点击)</button>
+  <button class="warn" onclick="startEngine(true)">▶ 试运行(不点击)</button>
+  <button class="danger" onclick="stopEngine()">■ 停止</button>
+  <button onclick="saveConfig()">💾 保存配置</button>
+  <span id="saveMsg" class="status"></span>
+  <div class="status" id="runStatus" style="margin-top:6px">加载中…</div>
+ </div>
+ <div class="card"><h2>运行日志</h2><div id="log">等待中…</div></div>
+</div>
+<script>
+let cfg = null, templates = [];
+
+async function api(path, body){
+  const opt = body !== undefined
+    ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}
+    : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+async function init(){
+  templates = await api('/api/templates');
+  cfg = await api('/api/config');
+  if(!cfg.steps) cfg.steps = [];
+  if(!cfg.free) cfg.free = {templates:[]};
+  document.querySelectorAll('input[name=mode]')
+    .forEach(r => r.checked = (r.value === (cfg.mode || 'flow')));
+  renderFree(); renderSteps(); setMode(); setInterval(poll, 1000);
+}
+
+function setMode(){
+  const m = document.querySelector('input[name=mode]:checked').value;
+  cfg.mode = m;
+  document.getElementById('freeCard').style.display = m==='free' ? '' : 'none';
+  document.getElementById('flowCard').style.display = m==='flow' ? '' : 'none';
+}
+
+function tpls(){
+  return templates.map(t => `<option value="${t}">${t}</option>`).join('');
+}
+
+function renderFree(){
+  const chosen = new Set(cfg.free.templates || []);
+  document.getElementById('freeList').innerHTML = templates.map(t =>
+    `<label><input type="checkbox" value="${t}" ${chosen.has(t)?'checked':''} onchange="freeChange()">${t}</label>`
+  ).join('') || '(目录里没有 template_*.png, 请先用 截模板.bat 截图)';
+}
+
+function freeChange(){
+  cfg.free.templates = [...document.querySelectorAll('#freeList input:checked')].map(i=>i.value);
+}
+
+function gotoOpts(v){
+  let o = '<option value="">下一步</option>';
+  for(let i=1; i<=cfg.steps.length; i++)
+    o += `<option value="${i}" ${String(v)===String(i)?'selected':''}>步骤 ${i}</option>`;
+  return o;
+}
+
+function renderSteps(){
+  const tb = document.getElementById('stepsBody');
+  tb.innerHTML = '';
+  cfg.steps.forEach((s,i)=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${i+1}</td>
+      <td><select onchange="setStep(${i},'template',this.value)">
+        ${templates.map(t=>`<option value="${t}" ${s.template===t?'selected':''}>${t}</option>`).join('')}
+      </select></td>
+      <td><select onchange="setStep(${i},'success_goto',this.value)">${gotoOpts(s.success_goto)}</select></td>
+      <td><select onchange="setStep(${i},'missing_click',this.value)">
+        <option value="">无</option>
+        ${templates.map(t=>`<option value="${t}" ${s.missing_click===t?'selected':''}>${t}</option>`).join('')}
+      </select></td>
+      <td><input type="number" min="0" style="width:56px" value="${s.missing_timeout ?? 3}"
+        onchange="setStep(${i},'missing_timeout',parseInt(this.value)||0)"></td>
+      <td><select onchange="setStep(${i},'missing_goto',this.value)">${gotoOpts(s.missing_goto)}</select></td>
+      <td>
+        <button class="mini" onclick="moveStep(${i},-1)">↑</button>
+        <button class="mini" onclick="moveStep(${i},1)">↓</button>
+        <button class="mini" onclick="delStep(${i})">删</button>
+      </td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function emptyStep(){
+  return {template:templates[0]||'', success_goto:null, missing_click:'',
+          missing_timeout:3, missing_goto:null};
+}
+function addStep(){ cfg.steps.push(emptyStep()); renderSteps(); }
+function delStep(i){ cfg.steps.splice(i,1); renderSteps(); }
+function moveStep(i,d){
+  const j = i + d;
+  if(j<0 || j>=cfg.steps.length) return;
+  [cfg.steps[i], cfg.steps[j]] = [cfg.steps[j], cfg.steps[i]];
+  renderSteps();
+}
+function setStep(i,k,v){
+  if(k==='success_goto' || k==='missing_goto') cfg.steps[i][k] = v ? parseInt(v) : null;
+  else cfg.steps[i][k] = v;
+}
+
+async function saveConfig(){
+  const r = await api('/api/config', cfg);
+  document.getElementById('saveMsg').textContent = r.msg || '';
+  renderSteps();
+}
+
+async function startEngine(dry){
+  await api('/api/config', cfg);   // 启动前自动保存, 保证跑的是页面上的配置
+  const r = await api('/api/start', {dry_run:dry});
+  document.getElementById('saveMsg').textContent = r.msg || '';
+}
+
+async function stopEngine(){
+  const r = await api('/api/stop', {});
+  document.getElementById('saveMsg').textContent = r.msg || '';
+}
+
+async function poll(){
+  try{
+    const s = await api('/api/status');
+    document.getElementById('runStatus').textContent = s.running
+      ? `● 运行中 · 当前步骤 ${s.current_step ?? '-'} · 状态 ${s.state ?? '-'}`
+      : '○ 已停止';
+    const lg = document.getElementById('log');
+    const txt = (s.logs || []).join('\n');
+    if(txt && lg.textContent !== txt){
+      lg.textContent = txt;
+      lg.scrollTop = lg.scrollHeight;
+    }
+  }catch(e){
+    document.getElementById('runStatus').textContent = '✖ 无法连接服务(webui.py 未运行?)';
+  }
+}
+
+init();
+</script>
+</body>
+</html>

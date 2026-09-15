@@ -95,7 +95,10 @@ class HumanLikeClicker:
             if not os.path.exists(path):
                 raise FileNotFoundError(f'模板图片不存在: {path}')
 
-        signal.signal(signal.SIGINT, self._signal_handler)
+        try:
+            signal.signal(signal.SIGINT, self._signal_handler)
+        except ValueError:
+            pass  # 非主线程(如网页配置器的子线程)无法注册信号处理, 忽略
 
     def _signal_handler(self, sig, frame):
         print('\n收到停止信号，正在结束程序...')
