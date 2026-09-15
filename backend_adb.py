@@ -31,6 +31,8 @@ class AdbBackend:
         self.serial = serial
         self.confidence = confidence
         self.double_click_prob = double_click_prob
+        self._scr_w = None   # 最近一次截图尺寸(用于 tap 坐标旋转换算)
+        self._scr_h = None
 
     # ---------------- adb 基础 ----------------
     def _run(self, args, timeout: float = 20, binary: bool = False,
@@ -69,9 +71,12 @@ class AdbBackend:
         data = self._run(['exec-out', 'screencap'], binary=True)
         img = self._parse_raw_frame(data)
         if img is not None:
+            self._scr_w, self._scr_h = img.size
             return img
         data = self._run(['exec-out', 'screencap', '-p'], binary=True)
-        return Image.open(io.BytesIO(data)).convert('RGB')
+        img = Image.open(io.BytesIO(data)).convert('RGB')
+        self._scr_w, self._scr_h = img.size
+        return img
 
     @staticmethod
     def _parse_raw_frame(data: bytes) -> Optional[Image.Image]:
@@ -104,9 +109,14 @@ class AdbBackend:
             self._input_tap(x + random.randint(-4, 4), y + random.randint(-4, 4))
 
     def _input_tap(self, x: int, y: int):
-        """input tap 产生瞬时点击事件, 阴阳师实测有效。
-        注意: 不要用"同点 input swipe"模拟按压——游戏引擎会忽略零位移触摸,
-        表现为命令执行成功但游戏没反应(2026-09 实测踩坑)"""
+        """点击坐标 = 模板匹配所在的"截图坐标系"(横屏 1600x900, 已旋转)。
+        但 input tap 用的是未旋转的物理坐标系(竖屏 900x1600)!
+        实测换算(2026-09, 设置应用点击实验): tap(截图y, 截图宽-截图x)。
+        若某天截图回到竖屏(w<h)则两坐标系一致, 直接使用。"""
+        if self._scr_w is None:
+            self.screenshot()                          # 先拿一次截图确定坐标系
+        if self._scr_w > self._scr_h:                  # 横屏截图 → 转物理竖屏坐标
+            x, y = y, self._scr_h - x                  # 物理宽 = 截图高(旋转对应)
         self._run(['shell', 'input', 'tap', str(int(x)), str(int(y))])
 
     def close(self):
