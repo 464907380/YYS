@@ -10,6 +10,7 @@
   python YYS.py --loop 50              指定总循环次数
   python YYS.py --minutes 60           运行 60 分钟后自动停止
   python YYS.py --list-devices         查看当前 adb 设备
+  点击链(点A后只找B, B消失再回轮换)在配置区 CLICK_CHAINS 里配置
 """
 import argparse
 import os
@@ -34,11 +35,18 @@ IMAGE_PATHS = [
     'template_232237.png',
     'template_130949.png',
     'template_131038.png',
+    'template_181538.png',
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
-CLICK_INTERVAL = (0.8, 1.8)     # 轮间等待(秒): 真人看完屏幕再操作的自然节奏
+CLICK_INTERVAL = (0.2, 0.8)     # 轮间等待(秒): 真人看完屏幕再操作的自然节奏
 THINK_CHANCE = 0.04             # 4% 概率看到了也先不点(迟疑), 下一轮再说
+# 点击链(可选): 点中"键"模板后, 接下来只找"值"模板, 直到它被点掉消失再回正常轮换
+# 例: 点了"挑战"按钮后才弹"确认"框 → {'template_xxx挑战.png': 'template_xxx确认.png'}
+CLICK_CHAINS = {
+    # 'template_130949.png': 'template_131038.png',
+}
+CHAIN_EXIT_ROUNDS = 12          # 后继迟迟不出现时最多等多少轮(每轮约1.3~2.3s), 超时回轮换
 MOVE_DURATION = (0.1, 0.2)      # 鼠标移动时长, 仅前台模式有效
 THREAD_COUNT = 1                # adb 模式建议 1(多线程会互相拖慢截图)
 LOOP_COUNT = -1                 # 总循环次数, -1 = 无限
@@ -62,13 +70,19 @@ class HumanLikeClicker:
                  click_interval=(0.5, 1.2), thread_count: int = 1,
                  loop_count: int = -1, dry_run: bool = False,
                  max_minutes: float = MAX_MINUTES,
-                 think_chance: float = THINK_CHANCE):
+                 think_chance: float = THINK_CHANCE,
+                 chain_exit_rounds: int = CHAIN_EXIT_ROUNDS):
         self.backend = backend
         self.image_paths = image_paths
         self.click_interval = click_interval
         self.thread_count = thread_count
         self.loop_count = loop_count
         self.think_chance = think_chance
+        self.click_chains = CLICK_CHAINS        # {当前模板名: 点中后接下来要找的模板名}
+        self.chain_exit_rounds = chain_exit_rounds if chain_exit_rounds > 0 else 12
+        self.next_target = None                 # 链式后继模板名, 非空时优先只找它
+        self._chain_wait = 0                    # 后继尚未出现时的已等待轮数
+        self._chain_clicked = False             # 后继是否已被点过(用于判断"点掉消失")
         self.max_seconds = max_minutes * 60 if max_minutes and max_minutes > 0 else None
         self.start_time = 0.0
         self.dry_run = dry_run
@@ -103,14 +117,18 @@ class HumanLikeClicker:
 
                 self.backend.prepare()
 
-                if not pool:
-                    pool = self.image_paths[:]
-                    random.shuffle(pool)
-                img_path = pool.pop()
+                # 链式模式: 点中某模板后, 下一阶段只找它的"后继"直到后继消失
+                if self.next_target is not None:
+                    img_path = self.next_target
+                else:
+                    if not pool:
+                        pool = self.image_paths[:]
+                        random.shuffle(pool)
+                    img_path = pool.pop()
                 img_name = os.path.basename(img_path)
 
                 match = self.backend.find(img_path)
-                if match and random.random() < self.think_chance:
+                if match and self.next_target is None and random.random() < self.think_chance:
                     print(f'线程 {thread_id} 看到 {img_name} 但迟疑了一下, 这轮没点')
                     match = None
                 if match:
@@ -122,8 +140,34 @@ class HumanLikeClicker:
                         self.backend.tap(x, y)
                         print(f'线程 {thread_id} 点击了: {img_name} '
                               f'@({x},{y}) 置信度={match.score}')
+                elif self.next_target is not None:
+                    print(f'线程 {thread_id} 等待后继 {img_name} 出现 '
+                          f'({self._chain_wait + 1}/{self.chain_exit_rounds})')
                 else:
                     print(f'线程 {thread_id} 未找到: {img_name}')
+
+                # 链式状态推进
+                if self.next_target is not None:
+                    if match:
+                        self._chain_clicked = True   # 后继在画面上, 已点过
+                        self._chain_wait = 0
+                    elif self._chain_clicked:
+                        # 后继点过之后消失了 → 本段流程推进完毕, 回正常轮换
+                        print(f'线程 {thread_id} 后继 {img_name} 已消失, 回到正常轮换')
+                        self.next_target = None
+                        self._chain_clicked = False
+                    else:
+                        self._chain_wait += 1
+                        if self._chain_wait >= self.chain_exit_rounds:
+                            print(f'线程 {thread_id} 后继 {img_name} 迟迟未出现, 放弃等待回轮换')
+                            self.next_target = None
+                elif match:
+                    succ = self.click_chains.get(img_name)
+                    if succ:
+                        self.next_target = succ
+                        self._chain_wait = 0
+                        self._chain_clicked = False
+                        print(f'线程 {thread_id} 进入链式: 接下来优先找 {os.path.basename(succ)}')
 
                 with self.lock:
                     self.completed_loops += 1
