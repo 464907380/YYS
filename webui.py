@@ -220,9 +220,9 @@ def api_template_delete(body):
 
 
 class WorkflowEngine:
-    """流程模式执行器: 步骤状态机, 点中即推进; 等不到→兜底图(超时按秒计)"""
+    """流程模式执行器: 步骤状态机 WAITING→CLICKED→(消失)推进; 等不到→FALLBACK 兜底"""
 
-    FALLBACK_TIMEOUT = 20   # 兜底图自己也等不到时, 最多再等多少秒
+    FALLBACK_TIMEOUT = 12   # 兜底图自己也等不到时, 最多再等多少轮
 
     def __init__(self, backend, config, dry_run, log):
         self.backend = backend
@@ -231,7 +231,6 @@ class WorkflowEngine:
         self.log_fn = log
         self._running = True
         self.max_rounds = None      # 测试用轮数上限; 生产为 None(无限)
-        self.now = time.time        # 可注入的时钟(测试用)
         self.current_step = 0       # 给网页状态显示, 1-based
         self.state = 'WAITING'
 
@@ -271,8 +270,7 @@ class WorkflowEngine:
             self._log('流程模式没有任何有效步骤, 请先在网页上配置')
             return
         n = len(steps)
-        cur, state = 0, 'WAITING'
-        wait_t0 = self.now()        # 当前步骤开始等待的时刻
+        cur, state, wait = 0, 'WAITING', 0
         rounds = 0
         self._log(f'流程启动: {n} 步 ' + ' → '.join(
             os.path.basename(s['template']) for s in steps))
@@ -298,33 +296,28 @@ class WorkflowEngine:
                     self._log(f'兜底图已点 → 进入步骤 {nxt + 1}')
                 else:
                     self._log(f'步骤 {cur + 1} 完成 → 进入步骤 {nxt + 1}')
-                cur, state = nxt, 'WAITING'
-                wait_t0 = self.now()
+                cur, state, wait = nxt, 'WAITING', 0
             else:
-                waited = self.now() - wait_t0
+                wait += 1
                 if in_fallback:
-                    self._log(f'兜底图 {name} 等待 ({waited:.0f}s/{self.FALLBACK_TIMEOUT}s)')
-                    if waited >= self.FALLBACK_TIMEOUT:
+                    self._log(f'兜底图 {name} 等待 ({wait}/{self.FALLBACK_TIMEOUT})')
+                    if wait >= self.FALLBACK_TIMEOUT:
                         nxt = self._next(cur, step.get('missing_goto'), n)
                         self._log(f'兜底图也未出现 → 跳到步骤 {nxt + 1}')
-                        cur, state = nxt, 'WAITING'
-                        wait_t0 = self.now()
+                        cur, state, wait = nxt, 'WAITING', 0
                 else:
-                    timeout = float(step.get('missing_timeout') or 0)
+                    timeout = int(step.get('missing_timeout') or 0)
                     self._log(f'步骤{cur + 1}: 等待 {name} '
-                              f'({waited:.0f}s/{timeout:.0f}s)' if timeout else
-                              f'步骤{cur + 1}: 等待 {name} (一直等到出现)')
-                    if timeout and waited >= timeout:
+                              f'({wait}/{timeout if timeout else "∞"})')
+                    if timeout and wait >= timeout:
                         if step.get('missing_click'):
                             self._log(f'{name} 未出现 → 改点兜底图 '
                                       f'{os.path.basename(step["missing_click"])}')
-                            state = 'FALLBACK'
-                            wait_t0 = self.now()
+                            state, wait = 'FALLBACK', 0
                         else:
                             nxt = self._next(cur, step.get('success_goto'), n)
                             self._log(f'{name} 未出现且无兜底 → 跳到步骤 {nxt + 1}')
-                            cur, state = nxt, 'WAITING'
-                            wait_t0 = self.now()
+                            cur, wait = nxt, 0
 
             self.current_step, self.state = cur + 1, state
             rounds += 1
