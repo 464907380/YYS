@@ -158,6 +158,52 @@ def api_template_replace(body):
     return 200, {'ok': True, 'msg': f'{name} 内容已更新'}
 
 
+def api_capture(body):
+    """截取一张模拟器实时画面, 以 dataURL 返回给网页框选"""
+    try:
+        backend = AdbBackend(adb_path=ADB_PATH, serial=ADB_SERIAL,
+                             confidence=CONFIDENCE)
+        backend.connect()
+        img = backend.screenshot()
+    except Exception as e:
+        return 400, {'ok': False, 'msg': f'截图失败: {e}'}
+    buf = BytesIO()
+    img.save(buf, 'PNG')
+    return 200, {'ok': True, 'image': 'data:image/png;base64,' +
+                 base64.b64encode(buf.getvalue()).decode()}
+
+
+def api_template_capture(body):
+    """按框选坐标从截图中裁剪并保存为新模板"""
+    img = decode_dataurl(body.get('image'))
+    if img is None:
+        return 400, {'ok': False, 'msg': '截图数据无效, 请重新截取'}
+    try:
+        x, y = int(body.get('x') or 0), int(body.get('y') or 0)
+        w, h = int(body.get('w') or 0), int(body.get('h') or 0)
+    except (TypeError, ValueError):
+        return 400, {'ok': False, 'msg': '框选坐标非法'}
+    W, H = img.size
+    x, y = max(0, x), max(0, y)
+    w, h = min(w, W - x), min(h, H - y)
+    if w < 5 or h < 5:
+        return 400, {'ok': False, 'msg': f'选区太小({w}x{h}), 请框得再大一点'}
+    stem = str(body.get('name') or '').strip()
+    if stem.lower().endswith('.png'):
+        stem = stem[:-4]
+    if stem.startswith('template_'):
+        stem = stem[len('template_'):]
+    if not stem:
+        stem = time.strftime('%H%M%S')
+    if not NAME_RE.match(stem):
+        return 400, {'ok': False, 'msg': '名称只允许中文/字母/数字/下划线/横线'}
+    fname = f'template_{stem}.png'
+    if os.path.exists(os.path.join(ROOT, fname)):
+        return 400, {'ok': False, 'msg': f'{fname} 已存在, 请换个名字'}
+    img.crop((x, y, x + w, y + h)).save(os.path.join(ROOT, fname), 'PNG')
+    return 200, {'ok': True, 'name': fname, 'msg': f'已保存 {fname} ({w}x{h}), 已加入模板列表'}
+
+
 def api_template_delete(body):
     name = safe_basename(body.get('name') or '')
     if not name:
@@ -395,6 +441,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*api_template_replace(body))
         elif path == '/api/template/delete':
             self._send(*api_template_delete(body))
+        elif path == '/api/capture':
+            self._send(*api_capture(body))
+        elif path == '/api/template/capture':
+            self._send(*api_template_capture(body))
         else:
             self._send(404, {'error': 'not found'})
 

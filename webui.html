@@ -33,6 +33,9 @@
  #pvMask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);align-items:center;justify-content:center;z-index:9}
  #pvMask .pv-box{background:#fff;padding:14px 18px;border-radius:8px;text-align:center;max-width:90vw}
  #pvImg{max-width:78vw;max-height:64vh;image-rendering:pixelated;border:1px solid #ccc;background:#fafafa}
+ #capMask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);align-items:center;justify-content:center;z-index:9}
+ #capMask .pv-box{background:#fff;padding:14px 18px;border-radius:8px;max-width:92vw}
+ #capImg{max-width:82vw;max-height:60vh;display:block;cursor:crosshair;image-rendering:pixelated;border:1px solid #ccc;user-select:none}
 </style>
 </head>
 <body>
@@ -65,12 +68,28 @@
  <div class="card">
   <h2>模板图片管理</h2>
   <div style="margin-bottom:10px">
-   <label class="filebtn">+ 添加图片(可多选 PNG)
+   <button class="primary" onclick="openCapture()">📸 截取画面框选模板</button>
+   <label class="filebtn">从 PNG 文件导入
     <input type="file" accept="image/png" multiple style="display:none" onchange="addFiles(this)">
    </label>
-   <span class="hint" style="display:inline">上传后自动加 template_ 前缀 · 点击缩略图放大预览 · 更改=重新上传同名图</span>
+   <span class="hint" style="display:inline">推荐用"截取画面框选" · 点击缩略图放大预览 · 更改=重新上传同名图</span>
   </div>
   <div class="tpl-grid" id="tplGrid"></div>
+ </div>
+ <div id="capMask" onclick="closeCapture()">
+  <div class="pv-box">
+   <div style="margin-bottom:6px">在画面上<b>按住鼠标拖出要保存的区域</b>, 松开后填名字保存 (留空=自动时间戳)</div>
+   <div id="capWrap" style="position:relative;display:inline-block">
+    <img id="capImg" draggable="false">
+    <div id="capSel" style="position:absolute;border:2px dashed #ff5722;background:rgba(255,87,34,.15);display:none;pointer-events:none"></div>
+   </div>
+   <div style="margin-top:8px">
+    名称: <input id="capName" placeholder="留空=自动时间戳" style="width:170px">
+    <button class="primary" onclick="saveCapture()">💾 保存为模板</button>
+    <button onclick="closeCapture()">关闭</button>
+    <span id="capMsg" class="status"></span>
+   </div>
+  </div>
  </div>
  <div class="card">
   <h2>控制</h2>
@@ -110,6 +129,7 @@ async function init(){
   document.querySelectorAll('input[name=mode]')
     .forEach(r => r.checked = (r.value === (cfg.mode || 'flow')));
   renderFree(); renderSteps(); renderTplMgr(); setMode(); setInterval(poll, 1000);
+  initCaptureDrag();
 }
 
 async function refreshAll(){
@@ -194,6 +214,86 @@ async function deleteTpl(name){
   const r = await api('/api/template/delete', {name});
   alert(r.msg || (r.ok ? '已删除' : '失败'));
   if(r.ok) await refreshAll();
+}
+
+// ---------------- 截取画面框选模板 ----------------
+let capData = null, dragStart = null, selRect = null;
+
+async function openCapture(){
+  const mask = document.getElementById('capMask');
+  mask.style.display = 'flex';
+  const msg = document.getElementById('capMsg');
+  msg.textContent = '正在截取模拟器画面…';
+  resetSel();
+  const r = await api('/api/capture', {});
+  if(!r.ok){ msg.textContent = r.msg; return; }
+  capData = r.image;
+  document.getElementById('capImg').src = capData;
+  msg.textContent = '';
+}
+function closeCapture(){
+  document.getElementById('capMask').style.display = 'none';
+  capData = null; resetSel();
+}
+function resetSel(){
+  dragStart = null; selRect = null;
+  const sel = document.getElementById('capSel');
+  sel.style.display = 'none';
+}
+
+function capImgRect(){ return document.getElementById('capImg').getBoundingClientRect(); }
+
+function initCaptureDrag(){
+  const img = document.getElementById('capImg');
+  const sel = document.getElementById('capSel');
+  img.addEventListener('mousedown', e => {
+    if(!capData) return;
+    e.preventDefault();
+    const rc = capImgRect();
+    dragStart = {x: Math.min(Math.max(e.clientX - rc.left, 0), rc.width),
+                 y: Math.min(Math.max(e.clientY - rc.top, 0), rc.height)};
+    selRect = null; sel.style.display = 'none';
+  });
+  document.addEventListener('mousemove', e => {
+    if(!dragStart) return;
+    const rc = capImgRect();
+    const cur = {x: Math.min(Math.max(e.clientX - rc.left, 0), rc.width),
+                 y: Math.min(Math.max(e.clientY - rc.top, 0), rc.height)};
+    selRect = {x: Math.min(dragStart.x, cur.x), y: Math.min(dragStart.y, cur.y),
+               w: Math.abs(cur.x - dragStart.x), h: Math.abs(cur.y - dragStart.y)};
+    const wrapRc = document.getElementById('capWrap').getBoundingClientRect();
+    sel.style.display = 'block';
+    sel.style.left = (selRect.x + (rc.left - wrapRc.left)) + 'px';
+    sel.style.top  = (selRect.y + (rc.top  - wrapRc.top))  + 'px';
+    sel.style.width = selRect.w + 'px';
+    sel.style.height = selRect.h + 'px';
+  });
+  document.addEventListener('mouseup', () => {
+    if(!dragStart) return;
+    dragStart = null;
+    if(selRect && (selRect.w < 4 || selRect.h < 4)){ selRect = null; resetSel(); }
+  });
+}
+
+async function saveCapture(){
+  const msg = document.getElementById('capMsg');
+  if(!selRect || selRect.w < 5 || selRect.h < 5){ msg.textContent = '请先在画面上拖拽框选区域'; return; }
+  const rc = capImgRect();
+  const sx = document.getElementById('capImg').naturalWidth / rc.width;
+  const sy = document.getElementById('capImg').naturalHeight / rc.height;
+  const r = await api('/api/template/capture', {
+    image: capData,
+    x: Math.round(selRect.x * sx), y: Math.round(selRect.y * sy),
+    w: Math.round(selRect.w * sx), h: Math.round(selRect.h * sy),
+    name: document.getElementById('capName').value.trim()
+  });
+  msg.textContent = r.msg || '';
+  if(r.ok){
+    await refreshAll();
+    tplStamp = Date.now(); renderTplMgr();
+    document.getElementById('capName').value = '';
+    setTimeout(closeCapture, 700);
+  }
 }
 
 function setMode(){
