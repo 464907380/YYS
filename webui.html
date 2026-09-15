@@ -60,7 +60,7 @@
   <table>
    <thead><tr>
     <th style="width:34px">#</th><th>目标图片</th><th>点掉后去</th>
-    <th>找不到时改点</th><th style="width:90px">等几轮算找不到</th><th>兜底完去</th><th style="width:96px">操作</th>
+    <th>找不到时改点</th><th style="width:96px">等几秒算找不到<br>(0=一直等)</th><th>兜底完去</th><th style="width:96px">操作</th>
    </tr></thead>
    <tbody id="stepsBody"></tbody>
   </table>
@@ -359,7 +359,7 @@ function renderSteps(){
         <option value="">无</option>
         ${templates.map(t=>`<option value="${t}" ${s.missing_click===t?'selected':''}>${t}</option>`).join('')}
       </select></td>
-      <td><input type="number" min="0" style="width:56px" value="${s.missing_timeout ?? 3}"
+      <td><input type="number" min="0" style="width:62px" value="${s.missing_timeout ?? 15}"
         onchange="setStep(${i},'missing_timeout',parseInt(this.value)||0)"></td>
       <td><select onchange="setStep(${i},'missing_goto',this.value)">${gotoOpts(s.missing_goto)}</select></td>
       <td>
@@ -373,7 +373,7 @@ function renderSteps(){
 
 function emptyStep(){
   return {template:templates[0]||'', success_goto:null, missing_click:'',
-          missing_timeout:3, missing_goto:null};
+          missing_timeout:15, missing_goto:null};
 }
 function addStep(){ cfg.steps.push(emptyStep()); renderSteps(); }
 function delStep(i){ cfg.steps.splice(i,1); renderSteps(); }

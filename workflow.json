@@ -5,11 +5,25 @@
   },
   "steps": [
     {
-      "template": "",
-      "missing_click": "",
-      "missing_timeout": 3,
+      "template": "template_结界突破选人.png",
+      "missing_click": "template_结界突破刷新按钮.png",
+      "missing_timeout": 120,
       "success_goto": null,
-      "missing_goto": null
+      "missing_goto": 3
+    },
+    {
+      "template": "template_突破选人后进攻按钮.png",
+      "success_goto": null,
+      "missing_click": "",
+      "missing_timeout": 15,
+      "missing_goto": 3
+    },
+    {
+      "template": "template_131038.png",
+      "success_goto": 1,
+      "missing_click": "",
+      "missing_timeout": 15,
+      "missing_goto": 1
     }
   ]
 }
