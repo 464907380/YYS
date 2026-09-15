@@ -96,18 +96,18 @@ class AdbBackend:
         return match_template(self.screenshot(), template_path, self.confidence)
 
     def tap(self, x: int, y: int):
-        """类真人点击: 反应延迟 + 按压时长 + 偶发手抖双击(位置微移)"""
+        """类真人点击: 反应延迟 + 偶发手抖双击(位置微移)"""
         time.sleep(random.uniform(0.05, 0.2))          # 看到到手按下去的反应时间
-        self._input_press(x, y)
+        self._input_tap(x, y)
         if random.random() < self.double_click_prob:   # 偶发手抖点了两下
             time.sleep(random.uniform(0.08, 0.2))
-            self._input_press(x + random.randint(-4, 4), y + random.randint(-4, 4))
+            self._input_tap(x + random.randint(-4, 4), y + random.randint(-4, 4))
 
-    def _input_press(self, x: int, y: int):
-        """同点 swipe 模拟真人按下-抬起(60~150ms 按压), 比 input tap 的瞬时事件更真实"""
-        d = random.randint(60, 150)
-        self._run(['shell', 'input', 'swipe', str(int(x)), str(int(y)),
-                   str(int(x)), str(int(y)), str(d)])
+    def _input_tap(self, x: int, y: int):
+        """input tap 产生瞬时点击事件, 阴阳师实测有效。
+        注意: 不要用"同点 input swipe"模拟按压——游戏引擎会忽略零位移触摸,
+        表现为命令执行成功但游戏没反应(2026-09 实测踩坑)"""
+        self._run(['shell', 'input', 'tap', str(int(x)), str(int(y))])
 
     def close(self):
         pass  # 保留 adb 连接, 方便下次秒连
