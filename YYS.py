@@ -32,6 +32,8 @@ IMAGE_PATHS = [
     'template_232100.png',
     'template_232136.png',
     'template_232237.png',
+    'template_130949.png',
+    'template_131038.png',
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
