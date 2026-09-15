@@ -89,6 +89,7 @@ class HumanLikeClicker:
 
     def thread_worker(self, thread_id: int):
         print(f'线程 {thread_id} 启动')
+        pool = []  # 洗牌轮换: 打乱后依次遍历, 不连续重复, 每 len(模板) 轮必覆盖全部
         try:
             while self.running:
                 with self.lock:
@@ -102,7 +103,10 @@ class HumanLikeClicker:
 
                 self.backend.prepare()
 
-                img_path = random.choice(self.image_paths)
+                if not pool:
+                    pool = self.image_paths[:]
+                    random.shuffle(pool)
+                img_path = pool.pop()
                 img_name = os.path.basename(img_path)
 
                 match = self.backend.find(img_path)
