@@ -77,7 +77,7 @@
   <div class="tpl-grid" id="tplGrid"></div>
  </div>
  <div id="capMask" onclick="closeCapture()">
-  <div class="pv-box">
+  <div class="pv-box" onclick="event.stopPropagation()">
    <div style="margin-bottom:6px">在画面上<b>按住鼠标拖出要保存的区域</b>, 松开后填名字保存 (留空=自动时间戳)</div>
    <div id="capWrap" style="position:relative;display:inline-block">
     <img id="capImg" draggable="false">
@@ -282,7 +282,14 @@ function initCaptureDrag(){
   document.addEventListener('mouseup', () => {
     if(!dragStart) return;
     dragStart = null;
-    if(selRect && (selRect.w < 4 || selRect.h < 4)){ selRect = null; resetSel(); }
+    if(selRect && (selRect.w < 4 || selRect.h < 4)){ selRect = null; resetSel(); return; }
+    if(selRect){
+      const rc = capImgRect();
+      const sx = document.getElementById('capImg').naturalWidth / rc.width;
+      const sy = document.getElementById('capImg').naturalHeight / rc.height;
+      document.getElementById('capMsg').textContent =
+        `已框选 ${Math.round(selRect.w * sx)}x${Math.round(selRect.h * sy)} 像素, 填名字后点"保存为模板"`;
+    }
   });
 }
 
