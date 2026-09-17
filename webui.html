@@ -56,11 +56,14 @@
   <h2>流程步骤 · 从上到下循环执行</h2>
   <div class="hint">每一步: 等目标图片出现 → <b>点它一次即自动进入下一步</b>(或你指定的步骤)。
    下一步的图要等动画/加载才出现? 把该步的"等几轮算找不到"调大即可。
-   若等不到, 可配置"找不到时改点"某张图(例如点返回/关闭按钮), 点掉兜底图后再去指定步骤。</div>
+   若等不到, 可配置"找不到时改点"某张图(例如点返回/关闭按钮), 点掉兜底图后再去指定步骤。
+   <b>数量判断</b>: 画面上该目标剩余 ≤ N 个时不点击, 直接跳指定步骤(如只剩1个就先刷新)。
+   <b>次数计数</b>: 本步每点满 N 次, 改跳指定步骤一轮(如每打10场去领奖), 之后继续累计。</div>
   <table>
    <thead><tr>
     <th style="width:34px">#</th><th>目标图片</th><th>点掉后去</th>
-    <th>找不到时改点</th><th style="width:90px">等几轮算找不到</th><th>兜底完去</th><th style="width:96px">操作</th>
+    <th>找不到时改点</th><th style="width:90px">等几轮算找不到</th><th>兜底完去</th>
+    <th style="width:120px">剩余≤N个→去</th><th style="width:120px">每点N次→去</th><th style="width:96px">操作</th>
    </tr></thead>
    <tbody id="stepsBody"></tbody>
   </table>
@@ -344,6 +347,13 @@ function gotoOpts(v){
   return o;
 }
 
+function offOpts(v){
+  let o = '<option value="">不启用</option>';
+  for(let i=1; i<=cfg.steps.length; i++)
+    o += `<option value="${i}" ${String(v)===String(i)?'selected':''}>步骤 ${i}</option>`;
+  return o;
+}
+
 function renderSteps(){
   const tb = document.getElementById('stepsBody');
   tb.innerHTML = '';
@@ -362,6 +372,12 @@ function renderSteps(){
       <td><input type="number" min="0" style="width:56px" value="${s.missing_timeout ?? 3}"
         onchange="setStep(${i},'missing_timeout',parseInt(this.value)||0)"></td>
       <td><select onchange="setStep(${i},'missing_goto',this.value)">${gotoOpts(s.missing_goto)}</select></td>
+      <td><input type="number" min="0" style="width:38px" value="${s.count_num ?? ''}"
+        onchange="setStep(${i},'count_num',this.value===''?null:parseInt(this.value))">
+        <select onchange="setStep(${i},'count_goto',this.value)">${offOpts(s.count_goto)}</select></td>
+      <td><input type="number" min="0" style="width:38px" value="${s.every_count ?? ''}"
+        onchange="setStep(${i},'every_count',this.value===''?null:parseInt(this.value))">
+        <select onchange="setStep(${i},'every_goto',this.value)">${offOpts(s.every_goto)}</select></td>
       <td>
         <button class="mini" onclick="moveStep(${i},-1)">↑</button>
         <button class="mini" onclick="moveStep(${i},1)">↓</button>
@@ -373,7 +389,8 @@ function renderSteps(){
 
 function emptyStep(){
   return {template:templates[0]||'', success_goto:null, missing_click:'',
-          missing_timeout:3, missing_goto:null};
+          missing_timeout:3, missing_goto:null,
+          count_num:null, count_goto:null, every_count:null, every_goto:null};
 }
 function addStep(){ cfg.steps.push(emptyStep()); renderSteps(); }
 function delStep(i){ cfg.steps.splice(i,1); renderSteps(); }
@@ -384,7 +401,10 @@ function moveStep(i,d){
   renderSteps();
 }
 function setStep(i,k,v){
-  if(k==='success_goto' || k==='missing_goto') cfg.steps[i][k] = v ? parseInt(v) : null;
+  if(k==='success_goto' || k==='missing_goto' || k==='count_goto' || k==='every_goto')
+    cfg.steps[i][k] = v ? parseInt(v) : null;
+  else if(k==='count_num' || k==='every_count')
+    cfg.steps[i][k] = (v===''||v===null) ? null : parseInt(v);
   else cfg.steps[i][k] = v;
 }
 

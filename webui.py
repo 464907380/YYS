@@ -29,7 +29,9 @@ DEFAULT_CONFIG = {
     'free': {'templates': []},
     'steps': [
         {'template': '', 'success_goto': None, 'missing_click': '',
-         'missing_timeout': 3, 'missing_goto': None},
+         'missing_timeout': 3, 'missing_goto': None,
+         'count_num': None, 'count_goto': None,
+         'every_count': None, 'every_goto': None},
     ],
 }
 
@@ -231,6 +233,7 @@ class WorkflowEngine:
         self.log_fn = log
         self._running = True
         self.max_rounds = None      # 测试用轮数上限; 生产为 None(无限)
+        self.click_counts = {}      # 每个步骤的点击次数计数(供"每点N次跳转"用)
         self.current_step = 0       # 给网页状态显示, 1-based
         self.state = 'WAITING'
 
@@ -284,6 +287,21 @@ class WorkflowEngine:
             matches = self.backend.find_all(target) if target else []
             match = random.choice(matches) if matches else None
 
+            # 数量判断(仅正常阶段): 画面上剩余目标数 ≤ 阈值 → 不点击, 直接跳指定步骤
+            if matches and not in_fallback and step.get('count_goto') is not None:
+                cnum = int(step.get('count_num') or 0)
+                if len(matches) <= cnum:
+                    nxt = self._next(cur, step.get('count_goto'), n)
+                    self._log(f'剩余 {len(matches)} 个 {name} ≤ {cnum} 个 → 跳到步骤 {nxt + 1}')
+                    cur, state, wait = nxt, 'WAITING', 0
+                    self.current_step, self.state = cur + 1, state
+                    rounds += 1
+                    if self.max_rounds is not None and rounds >= self.max_rounds:
+                        self._log('达到轮数上限, 引擎停止')
+                        break
+                    time.sleep(random.uniform(*CLICK_INTERVAL))
+                    continue
+
             if match:
                 x, y = humanize_point(match)
                 if self.dry_run:
@@ -292,12 +310,21 @@ class WorkflowEngine:
                     self.backend.tap(x, y)
                     self._log(f'点击 {name} @({x},{y}) 置信度={match.score}')
                 # 点中即推进: 立即进入下一步, 下一步的图未出现时由其自身等待/兜底逻辑处理
-                goto = step.get('missing_goto') if in_fallback else step.get('success_goto')
-                nxt = self._next(cur, goto, n)
-                if in_fallback:
-                    self._log(f'兜底图已点 → 进入步骤 {nxt + 1}')
+                if not in_fallback:
+                    # 执行次数计数: 本步每点满 N 次 → 改跳指定步骤(计数周期性生效)
+                    self.click_counts[cur] = self.click_counts.get(cur, 0) + 1
+                every_n = int(step.get('every_count') or 0)
+                if (not in_fallback and every_n and step.get('every_goto') is not None
+                        and self.click_counts.get(cur, 0) % every_n == 0):
+                    nxt = self._next(cur, step.get('every_goto'), n)
+                    self._log(f'{name} 已执行 {every_n} 次 → 跳到步骤 {nxt + 1}')
                 else:
-                    self._log(f'步骤 {cur + 1} 完成 → 进入步骤 {nxt + 1}')
+                    goto = step.get('missing_goto') if in_fallback else step.get('success_goto')
+                    nxt = self._next(cur, goto, n)
+                    if in_fallback:
+                        self._log(f'兜底图已点 → 进入步骤 {nxt + 1}')
+                    else:
+                        self._log(f'步骤 {cur + 1} 完成 → 进入步骤 {nxt + 1}')
                 cur, state, wait = nxt, 'WAITING', 0
             else:
                 wait += 1
