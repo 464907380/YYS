@@ -5,11 +5,22 @@
   },
   "steps": [
     {
-      "template": "",
+      "template": "template_虚无挑战.png",
       "missing_click": "",
       "missing_timeout": 3,
       "success_goto": null,
       "missing_goto": null
+    },
+    {
+      "template": "template_虚无结算.png",
+      "success_goto": null,
+      "missing_click": "",
+      "missing_timeout": 3,
+      "missing_goto": null,
+      "count_num": null,
+      "count_goto": null,
+      "every_count": null,
+      "every_goto": null
     }
   ]
 }
