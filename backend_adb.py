@@ -31,6 +31,7 @@ class AdbBackend:
         self.serial = serial
         self.confidence = confidence
         self.double_click_prob = double_click_prob
+        self.display_id = None
 
     # ---------------- adb 基础 ----------------
     def _run(self, args, timeout: float = 20, binary: bool = False,
@@ -58,20 +59,51 @@ class AdbBackend:
             raise RuntimeError(f'adb 设备不可用({self.serial}), 请确认模拟器已启动。详情: {e}')
         if state != 'device':
             raise RuntimeError(f'adb 设备状态异常: {state}')
+        self.display_id = self._get_primary_display_id()
         print(f'adb 设备就绪: {self.serial}')
         return True
+
+    def _get_primary_display_id(self) -> Optional[str]:
+        """获取 SurfaceFlinger 主屏 ID, 避免 screencap 把多屏警告写入图像流。"""
+        try:
+            output = self._run(['shell', 'dumpsys', 'SurfaceFlinger', '--display-id'])
+        except (RuntimeError, subprocess.TimeoutExpired):
+            return None
+        first_id = None
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) >= 3 and fields[0] == 'Display' and fields[1].isdigit():
+                first_id = first_id or fields[1]
+                if 'HWC display 0' in line:
+                    return fields[1]
+        return first_id
 
     def prepare(self):
         pass  # 后台模式无需把窗口带到前台
 
     def screenshot(self) -> Image.Image:
         """raw 裸帧截图(跳过设备端PNG编码, 快约3倍); 解析失败自动兜底 PNG"""
-        data = self._run(['exec-out', 'screencap'], binary=True)
-        img = self._parse_raw_frame(data)
-        if img is not None:
-            return img
-        data = self._run(['exec-out', 'screencap', '-p'], binary=True)
-        return Image.open(io.BytesIO(data)).convert('RGB')
+        last_error = None
+        for attempt in range(3):
+            try:
+                raw_args = ['exec-out', 'screencap']
+                png_args = ['exec-out', 'screencap', '-p']
+                if self.display_id:
+                    raw_args += ['-d', self.display_id]
+                    png_args += ['-d', self.display_id]
+                data = self._run(raw_args, binary=True)
+                img = self._parse_raw_frame(data)
+                if img is not None:
+                    return img
+                data = self._run(png_args, binary=True)
+                with Image.open(io.BytesIO(data)) as img:
+                    img.load()
+                    return img.convert('RGB')
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(0.2)
+        raise RuntimeError(f'ADB截图连续3次失败: {last_error}') from last_error
 
     @staticmethod
     def _parse_raw_frame(data: bytes) -> Optional[Image.Image]:

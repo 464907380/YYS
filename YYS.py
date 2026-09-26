@@ -25,17 +25,19 @@ from backend_base import Match
 from backend_foreground import ForegroundBackend
 
 # ============================ 配置区 ============================
+ROOT = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE_DIR = os.path.join(ROOT, 'templates')
 BACKEND = 'adb'                 # 'adb' = 后台(可最小化) | 'foreground' = 前台真实鼠标
 WINDOW_TITLE = 'MuMu安卓设备'   # 仅前台模式使用
 ADB_PATH = r'D:\Program Files\Netease\MuMu\nx_device\15.0\shell\adb.exe'
 ADB_SERIAL = '127.0.0.1:16384'  # MuMu 12+ 默认 adb 端口, 多开实例为 16384+32*n
 IMAGE_PATHS = [
-    'template_232100.png',
-    'template_232136.png',
-    'template_232237.png',
-    'template_130949.png',
-    'template_131038.png',
-    'template_181538.png',
+    os.path.join(TEMPLATE_DIR, 'template_232100.png'),
+    os.path.join(TEMPLATE_DIR, 'template_232136.png'),
+    os.path.join(TEMPLATE_DIR, 'template_232237.png'),
+    os.path.join(TEMPLATE_DIR, 'template_130949.png'),
+    os.path.join(TEMPLATE_DIR, 'template_131038.png'),
+    os.path.join(TEMPLATE_DIR, 'template_181538.png'),
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值

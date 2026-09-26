@@ -19,6 +19,8 @@ import YYS
 from backend_adb import AdbBackend
 from backend_foreground import ForegroundBackend
 
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+
 
 def take_screenshot(args) -> Image.Image:
     if args.backend == 'adb':
@@ -68,8 +70,10 @@ def crop_and_save(img: Image.Image, name: str = ''):
         fname = (name or f'template_{time.strftime("%H%M%S")}.png')
         if not fname.endswith('.png'):
             fname += '.png'
-        crop.save(fname)
-        print(f'模板已保存: {os.path.abspath(fname)}')
+        os.makedirs(TEMPLATE_DIR, exist_ok=True)
+        path = os.path.join(TEMPLATE_DIR, fname)
+        crop.save(path)
+        print(f'模板已保存: {os.path.abspath(path)}')
         print(f'  区域={box}  尺寸={crop.size[0]}x{crop.size[1]}')
         print(f'  请把 "{fname}" 加进 YYS.py 的 IMAGE_PATHS 列表')
         root.destroy()

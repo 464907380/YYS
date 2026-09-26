@@ -19,6 +19,8 @@ from YYS import (ADB_PATH, ADB_SERIAL, CONFIDENCE, CLICK_INTERVAL,
                  HumanLikeClicker, humanize_point)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE_DIR = os.path.join(ROOT, 'templates')
+os.makedirs(TEMPLATE_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(ROOT, 'workflow.json')
 HTML_FILE = os.path.join(ROOT, 'webui.html')
 PORT = 8765
@@ -52,7 +54,7 @@ def save_config(cfg):
 
 
 def list_templates():
-    return sorted(f for f in os.listdir(ROOT)
+    return sorted(f for f in os.listdir(TEMPLATE_DIR)
                   if f.lower().endswith('.png') and f.startswith('template'))
 
 
@@ -124,9 +126,9 @@ def api_template_add(body):
     if img is None:
         return 400, {'ok': False, 'msg': '不是有效的图片文件'}
     fname = f'template_{stem}.png'
-    if os.path.exists(os.path.join(ROOT, fname)):
+    if os.path.exists(os.path.join(TEMPLATE_DIR, fname)):
         return 400, {'ok': False, 'msg': f'{fname} 已存在'}
-    img.save(os.path.join(ROOT, fname), 'PNG')
+    img.save(os.path.join(TEMPLATE_DIR, fname), 'PNG')
     return 200, {'ok': True, 'name': fname, 'msg': f'已添加 {fname}'}
 
 
@@ -139,9 +141,9 @@ def api_template_rename(body):
         return 400, {'ok': False, 'msg': '名称非法'}
     new = f'template_{stem}.png'
     if old != new:
-        if os.path.exists(os.path.join(ROOT, new)):
+        if os.path.exists(os.path.join(TEMPLATE_DIR, new)):
             return 400, {'ok': False, 'msg': f'{new} 已存在'}
-        os.rename(os.path.join(ROOT, old), os.path.join(ROOT, new))
+        os.rename(os.path.join(TEMPLATE_DIR, old), os.path.join(TEMPLATE_DIR, new))
         cfg = load_config()
         _replace_in_config(cfg, old, new)
         save_config(cfg)
@@ -155,9 +157,9 @@ def api_template_replace(body):
     img = decode_dataurl(body.get('data'))
     if img is None:
         return 400, {'ok': False, 'msg': '不是有效的图片文件'}
-    if not os.path.exists(os.path.join(ROOT, name)):
+    if not os.path.exists(os.path.join(TEMPLATE_DIR, name)):
         return 400, {'ok': False, 'msg': f'{name} 不存在, 请用"添加"'}
-    img.save(os.path.join(ROOT, name), 'PNG')
+    img.save(os.path.join(TEMPLATE_DIR, name), 'PNG')
     return 200, {'ok': True, 'msg': f'{name} 内容已更新'}
 
 
@@ -201,9 +203,9 @@ def api_template_capture(body):
     if not NAME_RE.match(stem):
         return 400, {'ok': False, 'msg': '名称只允许中文/字母/数字/下划线/横线'}
     fname = f'template_{stem}.png'
-    if os.path.exists(os.path.join(ROOT, fname)):
+    if os.path.exists(os.path.join(TEMPLATE_DIR, fname)):
         return 400, {'ok': False, 'msg': f'{fname} 已存在, 请换个名字'}
-    img.crop((x, y, x + w, y + h)).save(os.path.join(ROOT, fname), 'PNG')
+    img.crop((x, y, x + w, y + h)).save(os.path.join(TEMPLATE_DIR, fname), 'PNG')
     return 200, {'ok': True, 'name': fname, 'msg': f'已保存 {fname} ({w}x{h}), 已加入模板列表'}
 
 
@@ -211,7 +213,7 @@ def api_template_delete(body):
     name = safe_basename(body.get('name') or '')
     if not name:
         return 400, {'ok': False, 'msg': '名称非法'}
-    path = os.path.join(ROOT, name)
+    path = os.path.join(TEMPLATE_DIR, name)
     if not os.path.exists(path):
         return 400, {'ok': False, 'msg': '文件不存在'}
     os.remove(path)
@@ -253,10 +255,14 @@ class WorkflowEngine:
             return (cur + 1) % n
 
     def run(self):
-        if self.cfg.get('mode') == 'free':
-            self._run_free()
-        else:
-            self._run_flow()
+        try:
+            if self.cfg.get('mode') == 'free':
+                self._run_free()
+            else:
+                self._run_flow()
+        except Exception as exc:
+            self._running = False
+            self._log(f'引擎异常，已停止: {exc}')
 
     def _run_free(self):
         tpls = self.cfg.get('free', {}).get('templates', [])
@@ -443,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
             name = safe_basename((qs.get('name') or [''])[0])
             if not name:
                 return self._send(400, {'ok': False, 'msg': '名称非法'})
-            p = os.path.join(ROOT, name)
+            p = os.path.join(TEMPLATE_DIR, name)
             if not os.path.exists(p):
                 return self._send(404, {'ok': False, 'msg': '文件不存在'})
             with open(p, 'rb') as f:
