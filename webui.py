@@ -269,7 +269,8 @@ class WorkflowEngine:
         if not tpls:
             self._log('自由模式未选择任何模板')
             return
-        clicker = HumanLikeClicker(self.backend, tpls, click_interval=CLICK_INTERVAL,
+        template_paths = [os.path.join(TEMPLATE_DIR, name) for name in tpls]
+        clicker = HumanLikeClicker(self.backend, template_paths, click_interval=CLICK_INTERVAL,
                                    thread_count=1, loop_count=-1, dry_run=self.dry_run)
         clicker.start()
 
@@ -290,7 +291,8 @@ class WorkflowEngine:
             target = (step.get('missing_click') or '') if in_fallback else step['template']
             name = os.path.basename(target)
             # 找出画面上该图的所有出现位置, 随机选一个点击(多目标时不会只盯着同一个)
-            matches = self.backend.find_all(target) if target else []
+            template_path = os.path.join(TEMPLATE_DIR, target) if target else ''
+            matches = self.backend.find_all(template_path) if template_path else []
             match = random.choice(matches) if matches else None
 
             # 数量判断(仅正常阶段): 画面上剩余目标数 ≤ 阈值 → 不点击, 直接跳指定步骤
