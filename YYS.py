@@ -41,8 +41,8 @@ IMAGE_PATHS = [
     # 旧的前台模板(040631.png / 040728.png)与 adb 1600x900 分辨率不匹配, 留档不用
 ]
 CONFIDENCE = 0.75               # 图像匹配阈值
-CLICK_INTERVAL = (0.2, 0.8)     # 轮间等待(秒): 真人看完屏幕再操作的自然节奏
-THINK_CHANCE = 0.04             # 4% 概率看到了也先不点(迟疑), 下一轮再说
+CLICK_INTERVAL = (0.03, 0.08)   # 最小轮间等待(秒)
+THINK_CHANCE = 0.0              # 快速模式不主动跳过已识别目标
 # 点击链(可选): 点中"键"模板后, 接下来只找"值"模板, 直到它被点掉消失再回正常轮换
 # 例: 点了"挑战"按钮后才弹"确认"框 → {'template_xxx挑战.png': 'template_xxx确认.png'}
 CLICK_CHAINS = {
@@ -217,11 +217,11 @@ class HumanLikeClicker:
             t = threading.Thread(target=self.thread_worker, args=(i,), daemon=True)
             self.threads.append(t)
             t.start()
-            time.sleep(random.uniform(0.2, 0.5))
+            time.sleep(random.uniform(0.03, 0.08))
 
         try:
             while self.running and any(t.is_alive() for t in self.threads):
-                time.sleep(0.5)
+                time.sleep(0.1)
         except KeyboardInterrupt:
             print('\n用户中断程序')
         finally:

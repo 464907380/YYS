@@ -26,7 +26,7 @@ def list_devices(adb_path: str) -> List[str]:
 
 class AdbBackend:
     def __init__(self, adb_path: str, serial: str = '127.0.0.1:16384',
-                 confidence: float = 0.75, double_click_prob: float = 0.1):
+                 confidence: float = 0.75, double_click_prob: float = 0.01):
         self.adb_path = adb_path
         self.serial = serial
         self.confidence = confidence
@@ -102,7 +102,7 @@ class AdbBackend:
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 last_error = exc
                 if attempt < 2:
-                    time.sleep(0.2)
+                    time.sleep(0.05)
         raise RuntimeError(f'ADB截图连续3次失败: {last_error}') from last_error
 
     @staticmethod
@@ -133,11 +133,11 @@ class AdbBackend:
                                   self.confidence, max_results=max_results)
 
     def tap(self, x: int, y: int):
-        """类真人点击: 反应延迟 + 按压时长 + 偶发手抖双击(位置微移)"""
-        time.sleep(random.uniform(0.05, 0.2))          # 看到到手按下去的反应时间
+        """快速点击: 保留极短随机延迟与低频双击。"""
+        time.sleep(random.uniform(0.0, 0.03))
         self._input_press(x, y)
-        if random.random() < self.double_click_prob:   # 偶发手抖点了两下
-            time.sleep(random.uniform(0.08, 0.2))
+        if random.random() < self.double_click_prob:
+            time.sleep(random.uniform(0.03, 0.06))
             self._input_press(x + random.randint(-4, 4), y + random.randint(-4, 4))
 
     def _input_press(self, x: int, y: int):

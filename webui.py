@@ -226,7 +226,7 @@ def api_template_delete(body):
 class WorkflowEngine:
     """流程模式执行器: 步骤状态机 WAITING→CLICKED→(消失)推进; 等不到→FALLBACK 兜底"""
 
-    FALLBACK_TIMEOUT = 12   # 兜底图自己也等不到时, 最多再等多少轮
+    FALLBACK_TIMEOUT = 6    # 兜底图也等不到时的快速退出轮数
 
     def __init__(self, backend, config, dry_run, log):
         self.backend = backend
