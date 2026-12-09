@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+
+# Local template images and workflow configuration
+/templates/*.png
+workflow.json
